@@ -345,10 +345,20 @@ def _call_llm_request_mock(prompt: str) -> str:
             ensure_ascii=False,
         )
 
+# 호출별 usage 누적 기록 (backend.get_token_usage()에서 조회)
+USAGE_LOG: list[dict[str, Any]] = []
+
 def log_usage(response):
     in_tok = response.usage.input_tokens
     out_tok = response.usage.output_tokens
     print(f"TOKEN_LOG,{datetime.now():%Y-%m-%d %H:%M:%S},{response.model},{in_tok},{out_tok},{in_tok + out_tok}")
+    USAGE_LOG.append({
+        "time": f"{datetime.now():%Y-%m-%d %H:%M:%S}",
+        "model": response.model,
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "stop_reason": getattr(response, "stop_reason", None),
+    })
 
 def call_llm_request(prompt: str) -> str:
     """

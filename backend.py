@@ -552,6 +552,109 @@ def skip_whole_chat(state: dict[str, Any]) -> dict[str, Any]:
     next_state["end_reason"] = "skipped"
     return {"state": next_state, "finished": True}
 
+
+# =====================================================================
+# [13주차 구현 B2 - 박지우] 최종 리포트 파이프라인 · 전송 요약 프리뷰 · 토큰 usage
+# =====================================================================
+
+# LLM 전송 요약에서 제외할 개인정보 키 (보안 체크리스트 9번)
+_PII_KEYS: frozenset[str] = frozenset({dp.PII_TARGET_COLUMN})
+
+
+def _default_report_state() -> dict[str, Any]:
+    """챗봇을 거치지 않았을 때 사용할 기본 ConversationState."""
+    return {
+        "round_number": 1,
+        "process_codes": ["P1", "P2", "P3", "P4", "P5"],
+        "filled_slots": {},
+        # run_audit_from_df의 initial_state와 동일하게 미입력 기업 맥락 슬롯을 명시
+        "missing_slots": ["C-01", "C-02", "C-03", "C-04"],
+        "skipped_slots": [],
+    }
+
+
+def _strip_pii(value: Any) -> Any:
+    """중첩된 dict/list에서 PII 키를 재귀적으로 제거한다."""
+    if isinstance(value, dict):
+        return {
+            key: _strip_pii(item)
+            for key, item in value.items()
+            if key not in _PII_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_pii(item) for item in value]
+    return value
+
+
+def get_llm_summary_preview(audit_context: dict[str, Any] | None) -> dict[str, Any]:
+    """LLM에 실제로 전송되는 분석 요약(extra_data)을 그대로 반환한다.
+
+    원본 CSV 행은 포함하지 않고 Pandas 집계 결과(유휴 좌석 누수, 중복 기능 태그)만
+    담으며, card_holder_pii 등 PII 키는 제거한다. generate_final_report도 이 함수의
+    결과를 그대로 전송하므로 화면에 보이는 내용과 실제 전송 내용이 항상 같다.
+
+    Args:
+        audit_context: run_audit_from_df 결과 또는 initialize_chat의 audit_context.
+
+    Returns:
+        {"seat_leakage": [...], "duplicate_tags": [...]} 형태의 JSON 직렬화 가능한 dict.
+    """
+    context = audit_context or {}
+    summary = {
+        "seat_leakage": context.get("seat_leakage", []),
+        "duplicate_tags": context.get("duplicate_tags", []),
+    }
+    return _strip_pii(_to_json_safe(summary))
+
+
+def generate_final_report(
+    state: dict[str, Any] | None,
+    audit_context: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """purpose="report" 최종 리포트 파이프라인을 실행한다.
+
+    build_prompt_template("report") → call_llm_request → parse_and_validate_json(FinalReport)
+
+    Args:
+        state: 챗봇에서 누적된 ConversationState. 챗봇을 건너뛰어 None이거나 비어 있으면
+            기본 상태로 폴백한다.
+        audit_context: 분석 요약 원천(seat_leakage, duplicate_tags).
+
+    Returns:
+        FinalReport 스키마(summary, candidate_sets)를 따르는 dict.
+
+    Raises:
+        API·파싱 예외는 잡지 않고 그대로 전달한다(B3 UI에서 예외별 안내·재시도 처리).
+    """
+    report_state = _default_report_state()
+    if state:
+        report_state.update(state)
+
+    extra_data = get_llm_summary_preview(audit_context)
+    prompt = llm.build_prompt_template("report", report_state, extra_data)
+    raw = llm.call_llm_request(prompt)
+    return llm.parse_and_validate_json(raw, llm.FinalReport)
+
+
+def get_token_usage() -> dict[str, Any]:
+    """core/llm_utils.py가 누적 기록한 API usage를 조회한다.
+
+    Returns:
+        {"calls": 호출 횟수, "input_tokens": 누적 입력, "output_tokens": 누적 출력,
+         "total_tokens": 합계, "last": 최근 호출 1건 또는 None}
+    """
+    records = list(getattr(llm, "USAGE_LOG", []))
+    input_tokens = sum(int(r.get("input_tokens", 0)) for r in records)
+    output_tokens = sum(int(r.get("output_tokens", 0)) for r in records)
+    return {
+        "calls": len(records),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": input_tokens + output_tokens,
+        "last": records[-1] if records else None,
+    }
+
+
 def _call_with_retry(client, max_retries=3, **kwargs):
     """레이트 리밋·타임아웃에 대해 지수 백오프로 재시도한다."""
     for attempt in range(max_retries):
