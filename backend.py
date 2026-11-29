@@ -10,7 +10,10 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 from typing import Any, IO
+from xmlrpc import client
 import pandas as pd
+import time, json, re
+import anthropic
 
 import core.data_processing as dp
 import core.quant_analysis as qa
@@ -548,3 +551,25 @@ def skip_whole_chat(state: dict[str, Any]) -> dict[str, Any]:
     next_state["current_questions"] = []
     next_state["end_reason"] = "skipped"
     return {"state": next_state, "finished": True}
+
+def _call_with_retry(client, max_retries=3, **kwargs):
+    """레이트 리밋·타임아웃에 대해 지수 백오프로 재시도한다."""
+    for attempt in range(max_retries):
+        try:
+            return client.messages.create(**kwargs)
+        except (anthropic.RateLimitError, anthropic.APITimeoutError):
+            if attempt == max_retries - 1:
+                raise # 마지막 시도 실패는 위로 전달
+        wait = 2 ** attempt # 1초 → 2초 → 4초
+        time.sleep(wait)
+
+def _parse_json(text: str) -> dict:
+    """LLM 응답을 dict로 변환. 마크다운 펜스 등 흔한 위반을 방어한다."""
+    cleaned = re.sub(r"^```(json)?|```$", "", text.strip(),
+        flags=re.MULTILINE).strip()
+    data = json.loads(cleaned) # 실패 시 JSONDecodeError 발생
+    required = {"headline", "findings", "risk_level"}
+    missing = required - data.keys()
+    if missing:
+        raise ValueError(f"응답에 필수 키 누락: {missing}")
+    return data

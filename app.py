@@ -298,7 +298,7 @@ with detail_tab:
                         })
                         result = backend.submit_chat_answer(
                             state,
-                            answer,
+                            f"<데이터>{answer}</데이터>",
                             question,
                             st.session_state.chat_audit_context,
                         )

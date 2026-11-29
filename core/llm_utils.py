@@ -368,7 +368,7 @@ def call_llm_request(prompt: str) -> str:
     response = client.messages.create(
     # model="claude-haiku-4-5", # 개발·반복 실험용 경량 모델
     model="claude-haiku-5-5", # 경량 모델로써 더 저렴하고 최신 모델이므로 추천
-    max_tokens=2000,
+    max_tokens=10000,
     thinking={"type": "disabled"},
     messages=[
     {"role": "user", "content": prompt}
