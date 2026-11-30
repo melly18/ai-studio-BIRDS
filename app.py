@@ -34,6 +34,9 @@ if "chat_finished" not in st.session_state:
 if "chat_audit_context" not in st.session_state:
     st.session_state.chat_audit_context = None
 
+if "final_report" not in st.session_state:
+    st.session_state.final_report = None
+
 # 사이드바 필터 위젯(key)의 기본값. 파일 교체 시 이 값으로 되돌린다.
 FILTER_DEFAULTS = {"dept_filter": "전체", "cycle_filter": "전체"}
 for _key, _default in FILTER_DEFAULTS.items():
@@ -66,6 +69,7 @@ def reset_upload_state() -> None:
     st.session_state.chat_history = []
     st.session_state.chat_finished = False
     st.session_state.chat_audit_context = None
+    st.session_state.final_report = None
     for key, default in FILTER_DEFAULTS.items():
         st.session_state[key] = default
 
@@ -284,8 +288,66 @@ with llm_tab:
                 st.success("전체 프로세스를 스킵했습니다.")
             else:
                 st.success("모든 질문에 대해 답변하셨습니다. 이제 분석 결과를 확인할 수 있습니다.")
-            if st.button("분석 결과 보러가기", type="primary", width="stretch"):
-                st.info("다음 작업에서 연결됩니다.")
+            if st.session_state.final_report is None:
+                if st.button("분석 결과 보러가기", type="primary", width="stretch"):
+                    try:
+                        with st.spinner("최종 분석 결과를 생성하는 중입니다..."):
+                            st.session_state.final_report = backend.generate_final_report(
+                                st.session_state.chat_state,
+                                st.session_state.chat_audit_context,
+                            )
+                    except backend.anthropic.APIError as exc:
+                        st.error(f"최종 분석 결과를 생성하지 못했습니다. LLM API 오류: {exc}")
+                    except (TypeError, ValueError) as exc:
+                        st.error(f"최종 분석 결과를 처리하지 못했습니다. 응답 형식을 확인해 주세요: {exc}")
+
+            final_report = st.session_state.final_report
+            if final_report is not None:
+                st.subheader("최종 분석 결과")
+                st.markdown(final_report["summary"])
+
+                candidate_sets = final_report["candidate_sets"]
+                if not candidate_sets:
+                    st.info("현재 조건에 맞는 추천 후보가 없습니다.")
+                for candidate in candidate_sets:
+                    with st.container(border=True):
+                        st.markdown(f"### {candidate.get('title', '추천 후보')}")
+                        metric_columns = st.columns(3)
+                        metrics = (
+                            ("적합도", "fit_percent", "%"),
+                            ("월 예상 비용", "monthly_cost_krw", "원"),
+                            ("월 예상 절감액", "monthly_saving_krw", "원"),
+                        )
+                        for column, (label, key, suffix) in zip(metric_columns, metrics):
+                            value = candidate.get(key)
+                            if isinstance(value, (int, float)):
+                                value_text = f"{value:,}"
+                            else:
+                                value_text = str(value) if value is not None else "정보 없음"
+                            column.metric(label, f"{value_text}{suffix}")
+
+                        for key, label in (
+                            ("matching_reasons", "적합 이유"),
+                            ("tradeoffs", "고려 사항"),
+                            ("recommendations", "권장 사항"),
+                        ):
+                            items = candidate.get(key, [])
+                            if items:
+                                st.markdown(f"**{label}**")
+                                st.write(items)
+                        if candidate.get("approval_summary"):
+                            st.info(candidate["approval_summary"])
+
+            with st.expander("🔒 LLM 전송 데이터 미리보기 (보안·디버깅)", expanded=False):
+                st.caption(
+                    "최종 리포트 생성 시 LLM에 전달되는 분석 요약입니다. "
+                    "원본 CSV 행은 포함되지 않으며 개인정보 키는 제거됩니다."
+                )
+                st.json(
+                    backend.get_llm_summary_preview(
+                        st.session_state.chat_audit_context
+                    )
+                )
             st.divider()
             if st.button("진단 기록 초기화"):
                 st.session_state.confirm_chat_restart = True
@@ -350,6 +412,7 @@ def confirm_chat_restart() -> None:
         st.session_state.chat_history = chat["chat_history"]
         st.session_state.chat_audit_context = chat["audit_context"]
         st.session_state.chat_finished = False
+        st.session_state.final_report = None
         st.rerun()
 
 @st.dialog("전체 프로세스 스킵", icon="⚠️")
