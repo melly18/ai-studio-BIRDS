@@ -252,7 +252,10 @@ with llm_tab:
         st.write("AI 어시스턴트의 질문에 답변하면서 상세 진단을 진행합니다. 질문에 답변하거나 건너뛰면 다음 질문이 제시되며, 모든 질문이 완료될 경우 분석 결과를 확인할 수 있습니다.")
         st.write("💡 진단을 시작하려면 아래 버튼을 눌러주세요.")
         st.caption("상세 진단은 필터링과 관계없이 전체 결제 내역을 기반으로 진행됩니다.")
-        st.info("이 챗봇은 실제 LLM이 아닌 모의(MOCK) LLM을 사용하여 동작하며, 실제 LLM 호출은 13주차 이후 구현 예정입니다.")
+        if backend.llm.USE_MOCK:
+            st.info("이 챗봇은 실제 LLM이 아닌 모의(MOCK) LLM을 사용하여 동작합니다.")
+        else:
+            st.info("✅ 실제 Claude AI와 연동됩니다.")
         if st.button("진단 시작하기", type="primary"):
             chat = backend.initialize_chat(result, str(uploaded.file_id))
             st.session_state.chat_state = chat["state"]
