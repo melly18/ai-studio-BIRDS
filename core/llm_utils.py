@@ -244,6 +244,7 @@ def build_prompt_template(
 
 load_dotenv()
 USE_MOCK = os.getenv("USE_MOCK", "true").lower() == "true" # .env로 전환
+LLM_MODEL = os.getenv("LLM_MODEL", "claude-haiku-5-5")
 
 def _call_llm_request_mock(prompt: str) -> str:
     """
@@ -379,8 +380,7 @@ def call_llm_request(prompt: str) -> str:
     load_dotenv(override=True) # .env 파일을 환경 변수로 로드
     client = anthropic.Anthropic() # ANTHROPIC_API_KEY를 환경에서 자동 인식
     response = client.messages.create(
-    # model="claude-haiku-4-5", # 개발·반복 실험용 경량 모델
-    model="claude-haiku-5-5", # 경량 모델로써 더 저렴하고 최신 모델이므로 추천
+    model=LLM_MODEL,
     max_tokens=10000,
     thinking={"type": "disabled"},
     messages=[
