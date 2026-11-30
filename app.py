@@ -200,8 +200,8 @@ with col3:
 #    st.expander로 중복 의심 태그(duplicate_tags) / Mock LLM 역질문 표시
 # =====================================================================
 
-chart_tab, detail_tab = st.tabs(
-    ["📊 비용·누수 차트", "📋 정제 데이터 및 진단 상세"]
+chart_tab, detail_tab, llm_tab = st.tabs(
+    ["📊 비용·누수 차트", "📋 정제 데이터 및 진단 상세", "💡 AI와 진단하기"]
 )
 
 with chart_tab:
@@ -246,113 +246,97 @@ with detail_tab:
         else:
             st.dataframe(duplicate_tags, width="stretch")
 
-    with st.expander("상세 진단을 위한 AI 어시스턴트", expanded=False):
-        if st.session_state.chat_state is None:
-            st.write("AI 어시스턴트의 질문에 답변하면서 상세 진단을 진행합니다. 질문에 답변하거나 건너뛰면 다음 질문이 제시되며, 모든 질문이 완료될 경우 분석 결과를 확인할 수 있습니다.")
-            st.write("💡 진단을 시작하려면 아래 버튼을 눌러주세요.")
-            st.caption("상세 진단은 필터링과 관계없이 전체 결제 내역을 기반으로 진행됩니다.")
-            st.info("이 챗봇은 실제 LLM이 아닌 모의(MOCK) LLM을 사용하여 동작하며, 실제 LLM 호출은 13주차 이후 구현 예정입니다.")
-            if st.button("진단 시작하기", type="primary"):
-                chat = backend.initialize_chat(result, str(uploaded.file_id))
-                st.session_state.chat_state = chat["state"]
-                st.session_state.chat_history = chat["chat_history"]
-                st.session_state.chat_audit_context = chat["audit_context"]
-                st.session_state.chat_finished = False
-                st.rerun()
-        else:
-            total_characters = sum(len(message["content"]) for message in st.session_state.chat_history)
-            if total_characters > 250 or len(st.session_state.chat_history) >= 4:
-                chat_container_height = 336
-            else:
-                chat_container_height = "content"
-            with st.container(height=chat_container_height, border=True):
-                for message in st.session_state.chat_history:
-                    role = message["role"]
-                    if role == "assistant":
-                        with st.chat_message("assistant", avatar="🦅"):
-                            st.markdown(message["content"])
-                    elif role == "user":
-                        with st.chat_message("user", avatar="👤"):
-                            st.markdown(message["content"])
-                    else:
-                        st.caption(message["content"])
-
-            state = st.session_state.chat_state
-            questions = state.get("current_questions", [])
-
-            if st.session_state.chat_finished or not questions:
-                if state.get("end_reason") == "skipped":
-                    st.success("전체 프로세스를 스킵했습니다.")
+with llm_tab:
+    if st.session_state.chat_state is None:
+        st.subheader("AI 어시스턴트와 함께하는 상세 진단")
+        st.write("AI 어시스턴트의 질문에 답변하면서 상세 진단을 진행합니다. 질문에 답변하거나 건너뛰면 다음 질문이 제시되며, 모든 질문이 완료될 경우 분석 결과를 확인할 수 있습니다.")
+        st.write("💡 진단을 시작하려면 아래 버튼을 눌러주세요.")
+        st.caption("상세 진단은 필터링과 관계없이 전체 결제 내역을 기반으로 진행됩니다.")
+        st.info("이 챗봇은 실제 LLM이 아닌 모의(MOCK) LLM을 사용하여 동작하며, 실제 LLM 호출은 13주차 이후 구현 예정입니다.")
+        if st.button("진단 시작하기", type="primary"):
+            chat = backend.initialize_chat(result, str(uploaded.file_id))
+            st.session_state.chat_state = chat["state"]
+            st.session_state.chat_history = chat["chat_history"]
+            st.session_state.chat_audit_context = chat["audit_context"]
+            st.session_state.chat_finished = False
+            st.rerun()
+    else:
+        with st.container(height=336, border=False):
+            for message in st.session_state.chat_history:
+                role = message["role"]
+                if role == "assistant":
+                    with st.chat_message("assistant", avatar="🦅"):
+                        st.markdown(message["content"])
+                elif role == "user":
+                    with st.chat_message("user", avatar="👤"):
+                        st.markdown(message["content"])
                 else:
-                    st.success("모든 질문에 대해 답변하셨습니다. 이제 분석 결과를 확인할 수 있습니다.")
-                if st.button("분석 결과 보러가기", type="primary", width="stretch"):
-                    st.info("다음 작업에서 연결됩니다.")
+                    st.caption(message["content"])
+    
+        state = st.session_state.chat_state
+        questions = state.get("current_questions", [])
+    
+        if st.session_state.chat_finished or not questions:
+            if state.get("end_reason") == "skipped":
+                st.success("전체 프로세스를 스킵했습니다.")
             else:
-                question = questions[0]
-                answer_col, skip_col = st.columns([5, 1])
-                with answer_col:
-                    if answer := st.chat_input("LLM 질문에 대한 답변을 입력하세요"):
-                        st.session_state.chat_history.append({
-                            "role": "user",
-                            "content": answer,
-                        })
-                        result = backend.submit_chat_answer(
-                            state,
-                            f"<데이터>{answer}</데이터>",
-                            question,
-                            st.session_state.chat_audit_context,
-                        )
-                        st.session_state.chat_state = result["state"]
-                        st.session_state.chat_finished = result["finished"]
-                        if result["next_question"] is not None:
-                            st.session_state.chat_history.append({
-                                "role": "assistant",
-                                "content": result["next_question"]["question"],
-                            })
-                        st.rerun()
-                with skip_col:
-                    skipped = st.button(
-                        "⏩ 스킵",
-                        width="stretch",
-                    )
-
-                if skipped:
-                    result = backend.skip_chat_question(
-                        state,
-                        question,
-                        st.session_state.chat_audit_context,
-                    )
-                    st.session_state.chat_state = result["state"]
-                    st.session_state.chat_finished = result["finished"]
-                    st.session_state.chat_history.append({
-                        "role": "system",
-                        "content": "[MOCK] 이 질문을 건너뛰었습니다.",
-                    })
-                    if result["next_question"] is not None:
-                        st.session_state.chat_history.append({
-                            "role": "assistant",
-                            "content": result["next_question"]["question"],
-                        })
-                    st.rerun()
-
-                whole_skip_col, view_col = st.columns(2)
-                with whole_skip_col:
-                    if st.button("전체 프로세스 스킵", width="stretch"):
-                        result = backend.skip_whole_chat(state)
-                        st.session_state.chat_state = result["state"]
-                        st.session_state.chat_finished = True
-                        st.session_state.chat_history.append({
-                            "role": "system",
-                            "content": "[MOCK] 전체 프로세스를 스킵했습니다.",
-                        })
-                        st.rerun()
-                with view_col:
-                    if st.button("분석 결과 바로 보기", width="stretch"):
-                        st.info("다음 작업에서 연결됩니다.")
-
+                st.success("모든 질문에 대해 답변하셨습니다. 이제 분석 결과를 확인할 수 있습니다.")
+            if st.button("분석 결과 보러가기", type="primary", width="stretch"):
+                st.info("다음 작업에서 연결됩니다.")
             st.divider()
             if st.button("진단 기록 초기화"):
                 st.session_state.confirm_chat_restart = True
+        else:
+            question = questions[0]
+            answer_col, skip_col = st.columns([5, 1])
+            with answer_col:
+                answer = st.chat_input("LLM 질문에 대한 답변을 입력하세요")
+            with skip_col:
+                skipped = st.button("⏩ 스킵")
+            if answer:
+                st.session_state.chat_history.append({
+                    "role": "user",
+                    "content": answer,
+                })
+                result = backend.submit_chat_answer(
+                    state,
+                    answer,
+                    question,
+                    st.session_state.chat_audit_context,
+                )
+                st.session_state.chat_state = result["state"]
+                st.session_state.chat_finished = result["finished"]
+                if result["next_question"] is not None:
+                    st.session_state.chat_history.append({
+                        "role": "assistant",
+                        "content": result["next_question"]["question"],
+                    })
+                st.rerun()
+            if skipped:
+                result = backend.skip_chat_question(
+                    state,
+                    question,
+                    st.session_state.chat_audit_context,
+                )
+                st.session_state.chat_state = result["state"]
+                st.session_state.chat_finished = result["finished"]
+                st.session_state.chat_history.append({
+                    "role": "system",
+                    "content": "[MOCK] 이 질문을 건너뛰었습니다.",
+                })
+                if result["next_question"] is not None:
+                    st.session_state.chat_history.append({
+                        "role": "assistant",
+                        "content": result["next_question"]["question"],
+                    })
+                st.rerun()
+            whole_skip_col, reset_col = st.columns(2)
+            with whole_skip_col:
+                if st.button("전체 프로세스 스킵", width="stretch"):
+                    st.session_state.confirm_whole_skip = True
+            with reset_col:
+                if st.button("진단 기록 초기화", width="stretch"):
+                    st.session_state.confirm_chat_restart = True
 
 @st.dialog("진단 기록 초기화", icon="⚠️")
 def confirm_chat_restart() -> None:
@@ -365,5 +349,28 @@ def confirm_chat_restart() -> None:
         st.session_state.chat_finished = False
         st.rerun()
 
+@st.dialog("전체 프로세스 스킵", icon="⚠️")
+def confirm_whole_skip() -> None:
+    """전체 프로세스 스킵 최종 확인 팝업창"""
+    st.markdown("### 상세 진단을 여기서 중단하시겠습니까?")
+    st.warning("현재까지의 답변만으로 진단 결과를 분석합니다. 정보가 충분하지 않아 실제와 다르거나 부정확한 결과가 나올 수 있습니다.")
+    confirm_col, cancel_col = st.columns([2, 1])
+    with confirm_col:
+        if st.button("모두 건너뛰기", type="primary", width="stretch"):
+            result = backend.skip_whole_chat(st.session_state.chat_state)
+            st.session_state.chat_state = result["state"]
+            st.session_state.chat_finished = True
+            st.session_state.chat_history.append({
+                "role": "system",
+                "content": "[MOCK] 전체 프로세스를 스킵했습니다.",
+            })
+            st.rerun()
+    with cancel_col:
+        if st.button("취소", width="stretch"):
+            st.rerun()
+
 if st.session_state.pop("confirm_chat_restart", False):
     confirm_chat_restart()
+
+if st.session_state.pop("confirm_whole_skip", False):
+    confirm_whole_skip()
