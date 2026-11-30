@@ -60,14 +60,14 @@ st.caption("스타트업 결제 내역 CSV를 업로드하면 부서별 SaaS 비
 
 def _format_llm_error(exc: Exception) -> str:
     if isinstance(exc, backend.anthropic.RateLimitError):
-        return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
+        return "요청이 너무 많습니다. 30초 후 다시 시도해 주세요."
     if isinstance(exc, backend.anthropic.APITimeoutError):
-        return "AI 응답이 지연되었습니다. 다시 시도해 주세요."
+        return "AI 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요."
     if isinstance(exc, backend.anthropic.APIConnectionError):
         return "네트워크 연결을 확인한 후 다시 시도해 주세요."
     if isinstance(exc, (json.JSONDecodeError, ValueError)):
-        return f"AI 응답 오류입니다. 다시 시도해 주세요. 상세 정보: {exc}"
-    return f"예상치 못한 오류가 발생했습니다. 다시 시도해 주세요. ({type(exc).__name__}: {exc})"
+        return f"AI 응답 오류입니다. 다시 시도해 주세요."
+    return f"예상치 못한 오류가 발생했습니다. 다시 시도해 주세요. ({type(exc).__name__})"
 
 
 def _execute_llm_operation(operation: dict, initial_audit_data=None) -> bool:
@@ -149,7 +149,7 @@ def _start_llm_operation(kind: str, status: str, **operation_data) -> None:
     st.session_state.pending_llm_operation = operation
     st.session_state.llm_raw_response = None
     with st.spinner(
-        f"{status} 요청 제한 또는 응답 지연 시 잠시 대기 후 자동 재시도합니다."
+        f"{status}"
     ):
         _execute_llm_operation(operation)
     st.rerun()
@@ -164,7 +164,7 @@ def _render_llm_retry_button(key: str) -> None:
         operation = st.session_state.pending_llm_operation
         st.session_state.llm_raw_response = None
         with st.spinner(
-            "요청을 다시 시도합니다. 요청 제한 또는 응답 지연 시 잠시 대기합니다."
+            "요청을 다시 시도합니다..."
         ):
             _execute_llm_operation(operation)
         st.rerun()
@@ -236,8 +236,7 @@ if st.session_state.uploaded_file_id != uploaded.file_id:
     reset_upload_state()  # 파일 교체 시 이전 결과·필터(dept/cycle)를 먼저 리셋
     try:
         with st.spinner(
-            "결제 내역 분석 중입니다. 요청 제한 또는 응답 지연 시 "
-            "지수 백오프로 대기 후 자동 재시도합니다."
+            "결제 내역을 분석하는 중입니다..."
         ):
             raw_df, encoding = backend.load_csv_with_encoding(uploaded)  # cp949 재시도 포함
             # 보안 체크리스트 5번: 빈 데이터·용량(행 수 상한) 검증
