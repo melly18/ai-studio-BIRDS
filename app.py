@@ -387,7 +387,7 @@ with llm_tab:
                 st.session_state.chat_finished = result["finished"]
                 st.session_state.chat_history.append({
                     "role": "system",
-                    "content": "[MOCK] 이 질문을 건너뛰었습니다.",
+                    "content": "이 질문을 건너뛰었습니다.",
                 })
                 if result["next_question"] is not None:
                     st.session_state.chat_history.append({
@@ -428,7 +428,7 @@ def confirm_whole_skip() -> None:
             st.session_state.chat_finished = True
             st.session_state.chat_history.append({
                 "role": "system",
-                "content": "[MOCK] 전체 프로세스를 스킵했습니다.",
+                "content": "전체 프로세스를 스킵했습니다.",
             })
             st.rerun()
     with cancel_col:

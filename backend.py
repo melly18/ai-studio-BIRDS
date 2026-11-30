@@ -192,14 +192,6 @@ def run_audit_from_df(
         question_raw, llm.QuestionBatch
     )
 
-    report_prompt = llm.build_prompt_template(
-        "report", initial_state, extra_data
-    )
-    report_raw = llm.call_llm_request(report_prompt)
-    llm_report = llm.parse_and_validate_json(
-        report_raw, llm.FinalReport
-    )
-
     return {
         "clean_df": masked_df,
         "clean_warnings": clean_warnings,
@@ -208,7 +200,6 @@ def run_audit_from_df(
         "seat_leakage": seat_leakage,
         "duplicate_tags": duplicate_tags,
         "llm_questions": llm_questions,
-        "llm_report": llm_report,
     }
 
 
