@@ -333,8 +333,9 @@ with llm_tab:
                         ):
                             items = candidate.get(key, [])
                             if items:
-                                st.markdown(f"**{label}**")
-                                st.write(items)
+                                with st.expander(f"**{label}**"):
+                                    for item in items:
+                                        st.markdown(f"- {item}")
                         if candidate.get("approval_summary"):
                             st.info(candidate["approval_summary"])
 
