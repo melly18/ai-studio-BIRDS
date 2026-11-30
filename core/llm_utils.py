@@ -242,7 +242,7 @@ def build_prompt_template(
         f"{instructions}"
     )
 
-USE_MOCK = False
+USE_MOCK = True
 
 def _call_llm_request_mock(prompt: str) -> str:
     """
@@ -373,6 +373,8 @@ def call_llm_request(prompt: str) -> str:
     """
     assert isinstance(prompt, str), f"prompt must be a string, not {type(prompt)}"
     assert "출력 형식:" in prompt, f"prompt must contain '출력 형식:' to indicate expected JSON output"
+    if USE_MOCK:
+            return _call_llm_request_mock(prompt)
     load_dotenv(override=True) # .env 파일을 환경 변수로 로드
     client = anthropic.Anthropic() # ANTHROPIC_API_KEY를 환경에서 자동 인식
     response = client.messages.create(
@@ -385,8 +387,6 @@ def call_llm_request(prompt: str) -> str:
     ],
     )
     log_usage(response)
-    if USE_MOCK:
-        return _call_llm_request_mock(prompt)
     text_parts = [block.text for block in response.content if block.type == "text"]
     response_text = "\n".join(text_parts)
     print(f"LLM response text:\n{response_text}\n")
