@@ -58,3 +58,19 @@
   2. `app.py` 실제 분기 기준으로 `5. 진단 기록 초기화 → 4. 사용자 답변/스킵` 직행 화살표로 수정하고, 파일 교체(1단계)와 파일 제거(6단계)를 분리 표현함.
   3. `%%{init: {'flowchart': {'wrappingWidth': 360}}}%%` 지정, 노드별 `fill`/`stroke`/`color` 명시, 박스 텍스트 압축 후 `mermaid.live`에서 PNG를 재추출해 `docs/state_flow_diagram.png`에 반영.
 - **검증 및 판단 메모**: 백엔드/UI Python 코드는 수정하지 않아 별도 `pytest` 재실행 대상은 없으며, VS Code 마크다운 미리보기와 추출 PNG 육안 검수로 표 10행 정렬·텍스트 잘림 없음·13주차 교체 지점(`backend.get_ai_reply()`, `core/llm_utils.py: call_llm_request()`) 점선 박스 표기를 최종 확인함. 문서·다이어그램도 AI 출력을 그대로 커밋하면 렌더링 깨짐이나 코드와의 미세 불일치가 숨어들기 때문에, 실제 소스 코드 1:1 대조와 결과물 육안 검증이 필수임을 확인함.
+
+---
+
+## [2026-12-01] 13주차 실제 Claude API 배포 검증·보안 감사 및 시연/14주차 분담 설계 (담당: 강규민)
+- **대상 산출물**: `screenshots/week13/git_security_gyumin.png`, `screenshots/week13/live_pii_check.png`, Streamlit Community Cloud 배포 설정(`https://birds-stackfit.streamlit.app`) / **관련 커밋**: `a5c8333`
+- **초기 프롬프트(요지)**: 13주차 제출 기준(실제 Claude API 연동 배포 URL, 보안 감사 9항목, 목요일 라이브 시연, 14주차 30개 SaaS 카탈로그 분담)에 맞춰 배포 E2E 검증 체크리스트, `git log` 보안 검사 절차, 4분 시연 동선, 5인×6개 카탈로그 분담표 초안을 작성하고 배포 중 발생하는 오류 원인을 진단하라.
+- **AI 생성 결과(요지)**: 6단계 배포 E2E 검증표, 전 팀원 `git log` 히스토리 검사 명령어, 목요일 4분 라이브 시연 타임라인, 14주차 30개 SaaS 카탈로그 분담표·JSON 양식과 Streamlit Cloud 배포 장애 대응 가이드를 생성함.
+- **발견한 문제(취약점·오류·품질)**:
+  1. [배포 환경 `Secrets` 미설정 및 `MOCK` 모드 고착] 배포 URL(`birds-stackfit.streamlit.app`)에 `billing_template.csv`를 업로드해 직접 점검한 결과, 초기 접속 시 `call_llm_request` → `anthropic._build_request` 단계에서 `AttributeError` 빨간 Traceback이 노출되었고, 정상 렌더링 이후에도 `AI와 진단하기` 탭이 실제 Claude API가 아닌 `모의(MOCK) LLM` 모드로 동작하는 문제를 발견함. `Manage app → Settings → Secrets`를 직접 열어 확인한 결과 기본 예시(`DB_USERNAME` 등)만 남아 있는 빈 상태였음.
+  2. [TOML 포맷 오류 및 로컬 Git 동기화 충돌] `Secrets` 저장 과정에서 기존 예시 텍스트·따옴표 형식 문제로 `Invalid format: please enter valid TOML.` 오류가 발생했으며, 증빙 파일 푸시 전 `git pull origin main` 실행 시 로컬 `requirements.txt` 수정 내역으로 병합이 중단됨. 또한 작업 디렉터리에 `backend.py`, `security_checklist.md` 등 다른 수정 파일이 함께 있어 전체 스테이징(`git add .`) 시 의도치 않은 변경이 섞여 올라갈 위험을 확인함.
+  3. [실제 LLM 출력의 내부 용어 노출 및 카탈로그 부재] 실제 Claude API 모드로 전환해 설문·조기 종료 시나리오를 끝까지 실행한 결과, 질문 문구에 내부 코드 용어(`P1~P5`)가 그대로 노출되고 `candidate_tools`·`pricing_simulation` 미연결로 최종 후보 세트 생성이 보류되는 현상을 확인함.
+- **수정 보완 내역**:
+  1. 로컬에서 `git checkout -- requirements.txt`로 원격 `origin/main` 최신본을 채택해 동기화한 뒤, `git log --all --oneline .env` 및 `git log --all --oneline -S "sk-ant"` 실행 결과(출력 없음)를 캡처해 `screenshots/week13/git_security_gyumin.png`로 반영함.
+  2. Streamlit Community Cloud `Secrets` 입력창을 완전히 비우고 표준 TOML 형식(`ANTHROPIC_API_KEY`, `USE_MOCK = "false"`)만 입력·저장해 `✅ 실제 Claude AI와 연동됩니다.` 상태로 전환함.
+  3. 실제 연동 상태에서 조기 종료 시나리오 완료 후 하단 `🔒 LLM 전송 데이터 미리보기 (보안·디버깅)`을 펼쳐 `seat_leakage`·`duplicate_tags` 요약 구조만 전송되고 `card_holder_pii` 및 원본 CSV 행이 제거됨을 직접 확인함. 해당 화면을 `screenshots/week13/live_pii_check.png`로 저장하고 경로 지정(`git add screenshots/week13/live_pii_check.png`)으로 선별 커밋·푸시한 뒤, 팀 단톡방에 공유해 PII 2인 교차 검증 및 `security_checklist.md` 반영을 요청함.
+- **검증 및 판단 메모**: AI가 제시한 검증표와 배포 가이드를 그대로 통과 처리하지 않고 실제 배포 URL, `Manage app` Secrets 설정, `LLM 전송 데이터 미리보기`를 직접 열어 끝까지 대조한 덕분에 제출 직전 `MOCK` 모드 배포 누락을 잡아내고 실제 Claude 연동과 PII 미전송 증빙을 확보함. 프롬프트 내부 용어(`P1~P5`) 노출과 카탈로그 미연결로 인한 후보 보류는 임의 도구를 지어내지 않는 환각 방지 안전 동작으로 판단하고, 목요일 시연에서 14주차 Scope Lock(30개 카탈로그 DB 연동 및 질문 프롬프트 개선) 과제로 명확히 설명하기로 정리함.
