@@ -674,15 +674,3 @@ def _call_and_parse_llm_response(prompt: str, schema: type) -> Any:
                 f"LLM 응답을 재요청 후에도 파싱하지 못했습니다: {exc}",
                 raw_response,
             ) from exc
-
-
-def _parse_json(text: str) -> dict:
-    """LLM 응답을 dict로 변환. 마크다운 펜스 등 흔한 위반을 방어한다."""
-    cleaned = re.sub(r"^```(json)?|```$", "", text.strip(),
-        flags=re.MULTILINE).strip()
-    data = json.loads(cleaned) # 실패 시 JSONDecodeError 발생
-    required = {"headline", "findings", "risk_level"}
-    missing = required - data.keys()
-    if missing:
-        raise ValueError(f"응답에 필수 키 누락: {missing}")
-    return data

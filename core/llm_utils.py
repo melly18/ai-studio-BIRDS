@@ -242,7 +242,8 @@ def build_prompt_template(
         f"{instructions}"
     )
 
-USE_MOCK = True
+load_dotenv()
+USE_MOCK = os.getenv("USE_MOCK", "true").lower() == "true" # .env로 전환
 
 def _call_llm_request_mock(prompt: str) -> str:
     """
