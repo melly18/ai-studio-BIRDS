@@ -29,6 +29,14 @@ COST_COL = "monthly_cost_krw"
 SERVICE_COL = "service_name"
 
 
+class LLMResponseError(ValueError):
+    """LLM 응답을 한 차례 재요청한 뒤에도 파싱할 수 없을 때 발생한다."""
+
+    def __init__(self, message: str, raw_response: str) -> None:
+        super().__init__(message)
+        self.raw_response = raw_response
+
+
 def load_csv_with_encoding(uploaded_file: IO[bytes]) -> tuple[pd.DataFrame, str]:
     """업로드된 CSV 파일 객체를 읽어 (DataFrame, 실제 사용된 인코딩)을 반환.
 
@@ -187,9 +195,8 @@ def run_audit_from_df(
     question_prompt = llm.build_prompt_template(
         "question", initial_state, extra_data
     )
-    question_raw = llm.call_llm_request(question_prompt)
-    llm_questions = llm.parse_and_validate_json(
-        question_raw, llm.QuestionBatch
+    llm_questions = _call_and_parse_llm_response(
+        question_prompt, llm.QuestionBatch
     )
 
     return {
@@ -349,10 +356,7 @@ def get_ai_reply(
         prompt_state,
         audit_context or {},
     )
-    batch = llm.parse_and_validate_json(
-        llm.call_llm_request(prompt),
-        llm.QuestionBatch,
-    )
+    batch = _call_and_parse_llm_response(prompt, llm.QuestionBatch)
 
     returned_items = batch.get("questions", [])
     questions: list[dict[str, Any]] = []
@@ -623,8 +627,7 @@ def generate_final_report(
 
     extra_data = get_llm_summary_preview(audit_context)
     prompt = llm.build_prompt_template("report", report_state, extra_data)
-    raw = llm.call_llm_request(prompt)
-    return llm.parse_and_validate_json(raw, llm.FinalReport)
+    return _call_and_parse_llm_response(prompt, llm.FinalReport)
 
 
 def get_token_usage() -> dict[str, Any]:
@@ -646,16 +649,32 @@ def get_token_usage() -> dict[str, Any]:
     }
 
 
-def _call_with_retry(client, max_retries=3, **kwargs):
-    """레이트 리밋·타임아웃에 대해 지수 백오프로 재시도한다."""
+def _call_with_retry(prompt: str, max_retries: int = 3) -> str:
+    """레이트 리밋·타임아웃에 대해 지수 백오프로 최대 두 번 재시도한다."""
     for attempt in range(max_retries):
         try:
-            return client.messages.create(**kwargs)
+            return llm.call_llm_request(prompt)
         except (anthropic.RateLimitError, anthropic.APITimeoutError):
             if attempt == max_retries - 1:
-                raise # 마지막 시도 실패는 위로 전달
-        wait = 2 ** attempt # 1초 → 2초 → 4초
+                raise
+        wait = 2 ** attempt
         time.sleep(wait)
+
+def _call_and_parse_llm_response(prompt: str, schema: type) -> Any:
+    """파싱 실패 시 같은 프롬프트로 한 번 재요청한 뒤 최종 원문을 보존한다."""
+    raw_response = _call_with_retry(prompt)
+    try:
+        return llm.parse_and_validate_json(raw_response, schema)
+    except (json.JSONDecodeError, ValueError):
+        raw_response = _call_with_retry(prompt)
+        try:
+            return llm.parse_and_validate_json(raw_response, schema)
+        except (json.JSONDecodeError, ValueError) as exc:
+            raise LLMResponseError(
+                f"LLM 응답을 재요청 후에도 파싱하지 못했습니다: {exc}",
+                raw_response,
+            ) from exc
+
 
 def _parse_json(text: str) -> dict:
     """LLM 응답을 dict로 변환. 마크다운 펜스 등 흔한 위반을 방어한다."""

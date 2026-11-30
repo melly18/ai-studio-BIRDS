@@ -1,5 +1,7 @@
 """BIRDS SaaS 비용 누수 및 중복 구독 진단 대시보드 (Streamlit UI)."""
 
+import json
+
 import streamlit as st
 
 import backend
@@ -37,6 +39,15 @@ if "chat_audit_context" not in st.session_state:
 if "final_report" not in st.session_state:
     st.session_state.final_report = None
 
+if "pending_llm_operation" not in st.session_state:
+    st.session_state.pending_llm_operation = None
+
+if "llm_error_message" not in st.session_state:
+    st.session_state.llm_error_message = None
+
+if "llm_raw_response" not in st.session_state:
+    st.session_state.llm_raw_response = None
+
 # 사이드바 필터 위젯(key)의 기본값. 파일 교체 시 이 값으로 되돌린다.
 FILTER_DEFAULTS = {"dept_filter": "전체", "cycle_filter": "전체"}
 for _key, _default in FILTER_DEFAULTS.items():
@@ -45,6 +56,119 @@ for _key, _default in FILTER_DEFAULTS.items():
 
 st.title("🦅 BIRDS SaaS 비용 누수 & 중복 구독 진단 대시보드")
 st.caption("스타트업 결제 내역 CSV를 업로드하면 부서별 SaaS 비용 누수와 중복 도구를 즉시 진단합니다.")
+
+
+def _format_llm_error(exc: Exception) -> str:
+    if isinstance(exc, backend.anthropic.RateLimitError):
+        return "요청이 너무 많습니다. 잠시 후 다시 시도해 주세요."
+    if isinstance(exc, backend.anthropic.APITimeoutError):
+        return "AI 응답이 지연되었습니다. 다시 시도해 주세요."
+    if isinstance(exc, backend.anthropic.APIConnectionError):
+        return "네트워크 연결을 확인한 후 다시 시도해 주세요."
+    if isinstance(exc, (json.JSONDecodeError, ValueError)):
+        return f"AI 응답 오류입니다. 다시 시도해 주세요. 상세 정보: {exc}"
+    return f"예상치 못한 오류가 발생했습니다. 다시 시도해 주세요. ({type(exc).__name__}: {exc})"
+
+
+def _execute_llm_operation(operation: dict, initial_audit_data=None) -> bool:
+    try:
+        kind = operation["kind"]
+        if kind == "audit":
+            if initial_audit_data is None:
+                raw_df, encoding = backend.load_csv_with_encoding(uploaded)
+            else:
+                raw_df, encoding = initial_audit_data
+            audit_result = backend.run_audit_from_df(raw_df)
+            st.session_state.audit_result = audit_result
+            st.session_state.uploaded_file_id = operation["file_id"]
+            st.session_state.detected_encoding = encoding
+        elif kind == "report":
+            st.session_state.final_report = backend.generate_final_report(
+                st.session_state.chat_state,
+                st.session_state.chat_audit_context,
+            )
+        elif kind == "answer":
+            result = backend.submit_chat_answer(
+                st.session_state.chat_state,
+                operation["answer"],
+                operation["question"],
+                st.session_state.chat_audit_context,
+            )
+            st.session_state.chat_state = result["state"]
+            st.session_state.chat_finished = result["finished"]
+            st.session_state.chat_history.append({
+                "role": "user",
+                "content": operation["answer"],
+            })
+            if result["next_question"] is not None:
+                st.session_state.chat_history.append({
+                    "role": "assistant",
+                    "content": result["next_question"]["question"],
+                })
+        elif kind == "skip_question":
+            result = backend.skip_chat_question(
+                st.session_state.chat_state,
+                operation["question"],
+                st.session_state.chat_audit_context,
+            )
+            st.session_state.chat_state = result["state"]
+            st.session_state.chat_finished = result["finished"]
+            st.session_state.chat_history.append({
+                "role": "system",
+                "content": "이 질문을 건너뛰었습니다.",
+            })
+            if result["next_question"] is not None:
+                st.session_state.chat_history.append({
+                    "role": "assistant",
+                    "content": result["next_question"]["question"],
+                })
+        else:
+            raise ValueError(f"지원하지 않는 LLM 작업입니다: {kind}")
+    except Exception as exc:
+        if (
+            operation["kind"] == "audit"
+            and isinstance(exc, (ValueError, KeyError, FileNotFoundError))
+            and not isinstance(exc, backend.LLMResponseError)
+        ):
+            raise
+        st.session_state.pending_llm_operation = operation
+        st.session_state.llm_error_message = _format_llm_error(exc)
+        st.session_state.llm_raw_response = (
+            exc.raw_response if isinstance(exc, backend.LLMResponseError) else None
+        )
+        return False
+
+    st.session_state.pending_llm_operation = None
+    st.session_state.llm_error_message = None
+    st.session_state.llm_raw_response = None
+    return True
+
+
+def _start_llm_operation(kind: str, status: str, **operation_data) -> None:
+    operation = {"kind": kind, **operation_data}
+    st.session_state.pending_llm_operation = operation
+    st.session_state.llm_raw_response = None
+    with st.spinner(
+        f"{status} 요청 제한 또는 응답 지연 시 잠시 대기 후 자동 재시도합니다."
+    ):
+        _execute_llm_operation(operation)
+    st.rerun()
+
+
+def _render_llm_retry_button(key: str) -> None:
+    st.error(st.session_state.llm_error_message)
+    if st.session_state.llm_raw_response is not None:
+        st.caption("재요청 후에도 파싱되지 않은 AI 응답 원문")
+        st.code(st.session_state.llm_raw_response)
+    if st.button("다시 시도", key=key, type="primary"):
+        operation = st.session_state.pending_llm_operation
+        st.session_state.llm_raw_response = None
+        with st.spinner(
+            "요청을 다시 시도합니다. 요청 제한 또는 응답 지연 시 잠시 대기합니다."
+        ):
+            _execute_llm_operation(operation)
+        st.rerun()
+
 
 # =====================================================================
 # [TODO: UI B1 - 차세연 님 작업 구역]
@@ -70,6 +194,9 @@ def reset_upload_state() -> None:
     st.session_state.chat_finished = False
     st.session_state.chat_audit_context = None
     st.session_state.final_report = None
+    st.session_state.pending_llm_operation = None
+    st.session_state.llm_error_message = None
+    st.session_state.llm_raw_response = None
     for key, default in FILTER_DEFAULTS.items():
         st.session_state[key] = default
 
@@ -95,11 +222,23 @@ if uploaded is None:
         )
     st.stop()
 
+# LLM 오류로 중단된 최초 업로드 분석은 CSV를 다시 처리하지 않고 해당 작업만 재시도한다.
+pending_operation = st.session_state.pending_llm_operation
+if pending_operation and pending_operation["kind"] == "audit":
+    if pending_operation["file_id"] == uploaded.file_id:
+        _render_llm_retry_button("retry_audit_llm")
+        st.stop()
+    st.session_state.pending_llm_operation = None
+    st.session_state.llm_error_message = None
+
 # 3. 처리: 새 파일일 때만 백엔드 파이프라인 실행 (필터 조작 등 Rerun 시 재연산 방지)
 if st.session_state.uploaded_file_id != uploaded.file_id:
     reset_upload_state()  # 파일 교체 시 이전 결과·필터(dept/cycle)를 먼저 리셋
     try:
-        with st.spinner("결제 내역을 분석하는 중입니다..."):
+        with st.spinner(
+            "결제 내역 분석 중입니다. 요청 제한 또는 응답 지연 시 "
+            "지수 백오프로 대기 후 자동 재시도합니다."
+        ):
             raw_df, encoding = backend.load_csv_with_encoding(uploaded)  # cp949 재시도 포함
             # 보안 체크리스트 5번: 빈 데이터·용량(행 수 상한) 검증
             if raw_df.empty:
@@ -110,7 +249,10 @@ if st.session_state.uploaded_file_id != uploaded.file_id:
                 reset_upload_state()
                 st.error("CSV 행 수가 허용 한도(100,000행)를 초과했습니다. 기간을 나눠 업로드해 주세요.")
                 st.stop()
-            st.session_state.audit_result = backend.run_audit_from_df(raw_df)
+            operation = {"kind": "audit", "file_id": uploaded.file_id}
+            st.session_state.pending_llm_operation = operation
+            _execute_llm_operation(operation, (raw_df, encoding))
+            st.rerun()
         st.session_state.uploaded_file_id = uploaded.file_id
         st.session_state.detected_encoding = encoding
     except (ValueError, KeyError) as exc:
@@ -251,7 +393,13 @@ with detail_tab:
             st.dataframe(duplicate_tags, width="stretch")
 
 with llm_tab:
-    if st.session_state.chat_state is None:
+    if (
+        st.session_state.pending_llm_operation
+        and st.session_state.pending_llm_operation["kind"] != "audit"
+    ):
+        _render_llm_retry_button("retry_chat_llm")
+        st.stop()
+    elif st.session_state.chat_state is None:
         st.subheader("AI 어시스턴트와 함께하는 상세 진단")
         st.write("AI 어시스턴트의 질문에 답변하면서 상세 진단을 진행합니다. 질문에 답변하거나 건너뛰면 다음 질문이 제시되며, 모든 질문이 완료될 경우 분석 결과를 확인할 수 있습니다.")
         st.write("💡 진단을 시작하려면 아래 버튼을 눌러주세요.")
@@ -290,16 +438,10 @@ with llm_tab:
                 st.success("모든 질문에 대해 답변하셨습니다. 이제 분석 결과를 확인할 수 있습니다.")
             if st.session_state.final_report is None:
                 if st.button("분석 결과 보러가기", type="primary", width="stretch"):
-                    try:
-                        with st.spinner("최종 분석 결과를 생성하는 중입니다..."):
-                            st.session_state.final_report = backend.generate_final_report(
-                                st.session_state.chat_state,
-                                st.session_state.chat_audit_context,
-                            )
-                    except backend.anthropic.APIError as exc:
-                        st.error(f"최종 분석 결과를 생성하지 못했습니다. LLM API 오류: {exc}")
-                    except (TypeError, ValueError) as exc:
-                        st.error(f"최종 분석 결과를 처리하지 못했습니다. 응답 형식을 확인해 주세요: {exc}")
+                    _start_llm_operation(
+                        "report",
+                        "최종 분석 결과를 생성하는 중입니다...",
+                    )
 
             final_report = st.session_state.final_report
             if final_report is not None:
@@ -360,42 +502,18 @@ with llm_tab:
             with skip_col:
                 skipped = st.button("⏩ 스킵")
             if answer:
-                st.session_state.chat_history.append({
-                    "role": "user",
-                    "content": answer,
-                })
-                result = backend.submit_chat_answer(
-                    state,
-                    answer,
-                    question,
-                    st.session_state.chat_audit_context,
+                _start_llm_operation(
+                    "answer",
+                    "답변을 반영하는 중입니다...",
+                    answer=answer,
+                    question=question,
                 )
-                st.session_state.chat_state = result["state"]
-                st.session_state.chat_finished = result["finished"]
-                if result["next_question"] is not None:
-                    st.session_state.chat_history.append({
-                        "role": "assistant",
-                        "content": result["next_question"]["question"],
-                    })
-                st.rerun()
             if skipped:
-                result = backend.skip_chat_question(
-                    state,
-                    question,
-                    st.session_state.chat_audit_context,
+                _start_llm_operation(
+                    "skip_question",
+                    "질문을 건너뛰는 중입니다...",
+                    question=question,
                 )
-                st.session_state.chat_state = result["state"]
-                st.session_state.chat_finished = result["finished"]
-                st.session_state.chat_history.append({
-                    "role": "system",
-                    "content": "이 질문을 건너뛰었습니다.",
-                })
-                if result["next_question"] is not None:
-                    st.session_state.chat_history.append({
-                        "role": "assistant",
-                        "content": result["next_question"]["question"],
-                    })
-                st.rerun()
             whole_skip_col, reset_col = st.columns(2)
             with whole_skip_col:
                 if st.button("전체 프로세스 스킵", width="stretch"):

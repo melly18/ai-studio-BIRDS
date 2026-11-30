@@ -85,6 +85,70 @@ def test_summary_preview_handles_missing_context():
     }
 
 
+def test_llm_response_is_requested_again_once_after_parse_error(monkeypatch):
+    """파싱 실패는 동일 프롬프트로 한 번 재요청하고 성공 응답을 반환한다."""
+    responses = iter([
+        "invalid JSON",
+        '{"summary": "retry succeeded", "candidate_sets": []}',
+    ])
+    prompts: list[str] = []
+
+    def fake_call(prompt: str) -> str:
+        prompts.append(prompt)
+        return next(responses)
+
+    monkeypatch.setattr(llm, "USE_MOCK", True)
+    monkeypatch.setattr(llm, "call_llm_request", fake_call)
+
+    report = backend._call_and_parse_llm_response(
+        "report prompt", llm.FinalReport
+    )
+
+    assert report == {"summary": "retry succeeded", "candidate_sets": []}
+    assert prompts == ["report prompt", "report prompt"]
+
+
+def test_llm_parse_error_preserves_final_raw_response(monkeypatch):
+    """재요청 후에도 파싱에 실패하면 최종 응답 원문을 예외에 보존한다."""
+    responses = iter(["invalid JSON", "still invalid"])
+    monkeypatch.setattr(llm, "USE_MOCK", True)
+    monkeypatch.setattr(llm, "call_llm_request", lambda _prompt: next(responses))
+
+    with pytest.raises(backend.LLMResponseError) as error:
+        backend._call_and_parse_llm_response(
+            "report prompt", llm.FinalReport
+        )
+
+    assert error.value.raw_response == "still invalid"
+
+
+@pytest.mark.parametrize("error_name", ["RateLimitError", "APITimeoutError"])
+def test_llm_request_retry_uses_exponential_backoff(monkeypatch, error_name):
+    """Rate limit과 timeout은 1초, 2초 대기 후 최대 두 번 재시도한다."""
+    class TemporaryAPIError(Exception):
+        pass
+
+    monkeypatch.setattr(backend.anthropic, error_name, TemporaryAPIError)
+    waits: list[int] = []
+    monkeypatch.setattr(backend.time, "sleep", waits.append)
+    calls = 0
+
+    def fake_call(prompt: str) -> str:
+        nonlocal calls
+        calls += 1
+        assert prompt == "test prompt"
+        if calls < 3:
+            raise TemporaryAPIError()
+        return "response"
+
+    monkeypatch.setattr(llm, "call_llm_request", fake_call)
+    response = backend._call_with_retry("test prompt", max_retries=3)
+
+    assert response == "response"
+    assert calls == 3
+    assert waits == [1, 2]
+
+
 def test_token_usage_accumulates(monkeypatch):
     """정상: log_usage 기록이 get_token_usage 합계로 조회된다."""
     monkeypatch.setattr(llm, "USAGE_LOG", [])
