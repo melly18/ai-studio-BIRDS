@@ -111,6 +111,7 @@
 6. - [x] 시스템 프롬프트에 인젝션 방어 문구와 데이터 구분자 적용 
 7. - [x] LLM 응답을 검증 없이 실행·저장·표시하지 않음 (JSON 파싱 + 키 검증)
 8. - [x] RateLimit·Timeout·파싱 실패에 대한 예외 처리와 사용자 안내 존재 
-9. - [x] LLM 전송 내용에 PII가 포함되지 않음을 팀원 2인 이상 교차 확인
-히스토리 검사 명령 실행 결과: screenshots/week13
+9. - [x] LLM 전송 내용에 PII가 포함되지 않음을 팀원 2인 이상 교차 확인<br>
+히스토리 검사 명령 실행 결과: screenshots/week13/git_security...<br>
+Streamlit 오류 대처 결과: screenshots/week13
 
