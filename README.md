@@ -80,7 +80,7 @@ pytest
 | **강규민** | `pipeline.py` 통합, `backend.py` 파사드·상태 초기화 골격 | 피드백 3단계 분류·가설 정의, `session_state` 키 표·구조도 제작, `README.md` 통합 및 최종 제출 | Streamlit Cloud `Secrets` 설정 및 실제 Claude 연동 전환, 배포 URL E2E·PII 미전송 검증(`live_pii_check.png`), `git log` 보안 검사, `README.md` 최종 갱신 및 제출 |
 | **차세연** | `docs/schema.md` 정립, 업로더·인코딩·오입력 방어 | `requirements.txt` 정리, 파일 교체 상태 리셋, 필수 열 9종 표·템플릿 다운로드, CP949 경고 및 테스트 추가, 피드백 2번 교차 검증 | 배포·로컬 입력 검증 및 실패 방어 실테스트(캡처 6건, `test_empty_rows.csv`), `core/llm_utils.py`·`backend.py` 타임아웃(연결 5초/응답 60초)·재시도 일원화(최대 2회), `git log` 보안 검사 및 `0e08c6f` 소명 확인 |
 | **박지우** | `clean_billing_csv` 정제 모듈, 사이드바 필터·KPI | 부서명 표기 통일(`normalize_department`), KPI·결제 주기 `help` 툴팁 용어·산출 기준 보강, 10주차 3조 코드 리뷰 보완, `FEEDBACK_LOG.md` 작성 | `backend.py` 최종 리포트 파이프라인·PII 제거 전송 프리뷰·토큰 usage 헬퍼 및 `tests/test_backend_report.py` 구현, `docs/WEEK13_PROCESS_REPORT.md` 과정 기록·토큰 리포트 작성, `git log` 보안 검사 |
-| **김서연** | `llm_utils.py` Mock LLM·검증, 차트·상세 표 UI | 차트 정렬 기준 안내, 표 한글 컬럼명 매핑, 패턴 ③ Mock 챗봇 UI·백엔드 상태 연동 및 Mock 질문 8종 확장 | `core/llm_utils.py` Mock 분기 순서 수정(`e125949`), 리포트 UI 미산출 수치(`null`) `"정보 없음"` 처리(`3bea7bd`), `git log` 보안 검사 |
+| **김서연** | `llm_utils.py` Mock LLM·검증, 차트·상세 표 UI | 차트 정렬 기준 안내, 표 한글 컬럼명 매핑, 패턴 ③ Mock 챗봇 UI·백엔드 상태 연동 및 Mock 질문 8종 확장 | `core/llm_utils.py` Mock 분기 순서 수정(`e125949`), 최종 리포트 카드·LLM 전송 데이터 미리보기 UI(`3bea7bd`→`a811069`), LLM 호출 예외별 안내·재시도 UX(`333b55b`→`3b7df88`), 토큰 실측 기록 및 `git log` 보안 검사 |
 | **장형욱** | `quant_analysis.py`, 통합 테스트·보안 점검 | 배포 URL 정상/오입력 실테스트 및 12주차 배포 보안 감사(`security_checklist.md` 갱신) | Streamlit Community Cloud 배포 세팅, `git log` 보안 검사 및 13주차 보안 감사 체크리스트(`security_checklist.md`) 갱신 |
 
 ---

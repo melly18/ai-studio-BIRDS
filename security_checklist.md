@@ -114,4 +114,7 @@
 9. - [x] LLM 전송 내용에 PII가 포함되지 않음을 팀원 2인 이상 교차 확인<br>
 히스토리 검사 명령 실행 결과: screenshots/week13/git_security...<br>
 Streamlit 오류 대처 결과: screenshots/week13
-
+- 2번 소명: `git log --all --oneline -S "sk-ant"` 검색 결과 커밋 `0e08c6f` 1건 검출됨. `ai_log/gyumin_log.md`에 기록된 보안 검사 명령어 문자열(`-S "sk-ant"`)로, 실제 API 키 노출에 해당하지 않음.
+- 히스토리 검사 캡처 (5명 전원): `screenshots/week13/git_security_gyumin.png`, `git_security_hyungwuk.png`, `git_security_jiwoo.png`, `git_security_seoyeon.png`, `git_security_seyeon.png`
+- 실제 연동 · PII 미전송 교차 검증 캡처: `screenshots/week13/live_pii_check.png` (원본 CSV 행 및 `card_holder_pii` 제거 확인 — 강규민·장형욱 교차 확인)
+- 입력 검증 · 실패 방어 캡처: `screenshots/week13/deploy_fail_missing_col.png`, `deploy_fail_empty_rows.png`, `local_fail_api_error.png`, `local_fail_wifi_off.png`, `local_fail_wifi_drop_midcall.png`, `local_fail_wifi_reconnect.png`
