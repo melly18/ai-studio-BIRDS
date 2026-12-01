@@ -649,8 +649,8 @@ def get_token_usage() -> dict[str, Any]:
     }
 
 
-def _call_with_retry(prompt: str, max_retries: int = 3) -> str:
-    """레이트 리밋·타임아웃에 대해 지수 백오프로 최대 두 번 재시도한다."""
+def _call_with_retry(prompt: str, max_retries: int = 2) -> str:
+    """레이트 리밋·타임아웃에 대해 지수 백오프로 최대 한 번 재시도한다."""
     for attempt in range(max_retries):
         try:
             return llm.call_llm_request(prompt)

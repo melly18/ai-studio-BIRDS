@@ -378,7 +378,10 @@ def call_llm_request(prompt: str) -> str:
     if USE_MOCK:
             return _call_llm_request_mock(prompt)
     load_dotenv(override=True) # .env 파일을 환경 변수로 로드
-    client = anthropic.Anthropic() # ANTHROPIC_API_KEY를 환경에서 자동 인식
+    client = anthropic.Anthropic(  # ANTHROPIC_API_KEY를 환경에서 자동 인식
+        timeout=anthropic.Timeout(60.0, connect=5.0),  # 응답 60초, 연결 5초 (기본 10분 대기 방지)
+        max_retries=0,  # 재시도는 backend._call_with_retry 한 곳에서만 관리
+    )
     response = client.messages.create(
     model=LLM_MODEL,
     max_tokens=10000,
