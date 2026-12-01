@@ -121,3 +121,36 @@
   - After test_cp949.csv 업로드 — 관찰: 성공 메시지 위에 노란색 `st.warning` "인코딩을 CP949로 감지하여 읽었습니다."가 표시되고, 이어서 "유효 결제 내역 80건 (정제 중 제외·보정 50건)" 성공 메시지와 KPI 총비용 28,747,450원 / 유휴 좌석 488 / 낭비 금액 12,424,935원이 표시됨. UTF-8 정상 파일(test_normal.csv)과 같은 결과로, CP949 폴백 로드 후에도 데이터 유실 없이 처리됨을 확인함.
     ![After CP949 경고](screenshots/week12/after_05_cp949_warning.png)
 
+---
+
+## [2026-12-01] 입력 검증·실패 방어 실테스트 (담당: 차세연)
+- **대상 산출물**: `screenshots/week13/` 캡처 6건, `data/test_data/test_empty_rows.csv` / **관련 커밋**: 24c0150, 6af35df
+- **초기 프롬프트(요지)**: 배포 URL과 로컬에서 실패 방어 시나리오를 재현하는 방법을 요청함.
+- **AI 생성 결과(요지)**: 필수 컬럼 누락 CSV는 기존 `test_missing_col.csv`를 재사용하고, 0행 CSV는 헤더만 있는 `test_empty_rows.csv`로 새로 만듦. API 오류는 `.env`의 `LLM_MODEL`을 존재하지 않는 값으로 잠시 바꿔 재현하는 방법을 제안함(키는 건드리지 않음).
+- **발견한 문제(취약점·오류·품질)**:
+  1. 배포 URL에서는 내 Wi-Fi를 꺼도 서버의 API 호출에는 영향이 없음(브라우저-앱 연결만 끊김). 네트워크 오류는 로컬에서만 재현 가능함.
+  2. AI 진단 도중 Wi-Fi를 끊으면 "최종 분석 결과를 생성하는 중입니다..." 로딩이 계속 돌고 안내·재시도 버튼이 나오지 않음 → 아래 타임아웃 수정 기록으로 이어짐.
+- **수정 보완 내역**: 실패 방어 시나리오를 캡처로 남김.
+  - ① 입력 검증(배포 URL): 필수 컬럼 누락, 0행 CSV 업로드 시 `st.error` 안내 후 안전 중단.
+  - ② API·네트워크 오류(로컬): 잘못된 모델명(NotFoundError), 업로드 전 Wi-Fi 차단, 진단 중 Wi-Fi 차단 모두 빨간 Traceback 없이 안내 메시지 + "다시 시도" 버튼 표시, 재연결 후 재시도 진행.
+- **검증 및 판단 메모**: 실패 상황은 어디서 끊기는가(브라우저-앱 / 앱-API)에 따라 재현 위치가 달라짐을 확인함.
+- **캡처**:
+  - 필수 컬럼 누락(배포): ![필수 컬럼 누락](../screenshots/week13/deploy_fail_missing_col.png)
+  - 0행 CSV(배포): ![0행 CSV](../screenshots/week13/deploy_fail_empty_rows.png)
+  - API 오류(로컬): ![API 오류](../screenshots/week13/local_fail_api_error.png)
+  - 업로드 전 Wi-Fi 차단(로컬): ![Wi-Fi 차단](../screenshots/week13/local_fail_wifi_off.png)
+  - 진단 중 Wi-Fi 차단(로컬): ![진단 중 차단](../screenshots/week13/local_fail_wifi_drop_midcall.png)
+  - 재연결 후 재시도(로컬): ![재연결](../screenshots/week13/local_fail_wifi_reconnect.png)
+
+## [2026-12-01] LLM 호출 타임아웃 단축 및 재시도 일원화 (담당: 차세연)
+- **대상 모듈**: core/llm_utils.py, backend.py / **관련 커밋**: 24c0150 -> b2a1938
+- **초기 프롬프트(요지)**: 진단 중 Wi-Fi를 끊었을 때 로딩 화면에서 멈춘 원인과, 타임아웃을 지정하는 방법에 대해 질문함.
+- **AI 생성 결과(요지)**: `anthropic.Anthropic()`을 옵션 없이 생성해 기본 타임아웃(10분)이 적용되고, SDK 자동 재시도(총 3회)와 `_call_with_retry`(총 3회)가 겹쳐 있음을 지적함. 타임아웃 값만 줄이면 재시도가 곱해져 대기가 여전히 길다는 점을 근거로, 타임아웃 지정 + SDK 재시도 끄기 + `_call_with_retry` 횟수 축소를 함께 제안함.
+- **발견한 문제(취약점·오류·품질)**:
+  1. 네트워크가 끊겨도 최대 10분간 로딩만 돌아 사용자는 실패 여부를 알 수 없음. 16주차 라이브 시연에서 치명적인 UX 문제.
+  2. 재시도가 두 계층에 나뉘어 있어 실제 대기 시간을 예측하기 어려움.
+  3. 5초 네트워크 연결 제한은 연결을 맺는 단계에만 적용됨. 요청 직후 Wi-Fi를 끊는 테스트에서 안내가 약 1분 뒤에 떴으며, 요청이 이미 전송되어 응답 대기(60초)가 적용된 것으로 판단함.
+- **수정 보완 내역**:
+  - `core/llm_utils.py`: `anthropic.Anthropic(timeout=anthropic.Timeout(60.0, connect=5.0), max_retries=0)`
+  - `backend.py`: `_call_with_retry`의 `max_retries` 3 → 2
+- **검증 및 판단 메모**: 응답 없는 IP로 호출 시 5.0초 후 `APITimeoutError`, 없는 도메인은 즉시 `APIConnectionError` 발생을 측정함. 로컬에서 Wi-Fi 차단 시 안내 + "다시 시도" 버튼 확인. 실제 API 연동 상태(`USE_MOCK=false`)에서 `pytest` 66 passed, 1 failed, 1 skipped. 실패 1건(`test_integration.py::test_run_pipeline_from_data_case_2`)은 mock 응답을 기대하는 테스트가 실제 API 응답을 받아 결과가 달라진 것으로, 수정 전에도 동일하게 실패하던 기존 문제임(`USE_MOCK=true`에서는 통과). 스킵 1건은 정답지 CSV 파일 부재로 인한 기존 스킵임. 60초가 적절한지는 시연용 Sonnet 기준 응답 시간 실측 후 조정 예정.
