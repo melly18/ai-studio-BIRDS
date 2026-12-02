@@ -168,3 +168,38 @@ def test_parse_and_validate_json_codefence():
                     ],
                     "can_finish_now": False,
                 }
+
+def test_parse_and_validate_json_question_options():
+    raw_response = json.dumps({
+                "round_number": 1,
+                "questions": [
+                    {
+                        "question": "[MOCK] 현재 이 업무에 몇 명이 함께 참여하나요?",
+                        "slot_id": "[MOCK] C-01",
+                        "category": "[MOCK] 팀 규모",
+                        "priority": "required",
+                        "options": ["1~5명", "6~20명", "21~50명", "51명 이상"],
+                    }
+                ],
+                "can_finish_now": False,
+            }, ensure_ascii=False)
+    result = parse_and_validate_json(raw_response, QuestionBatch)
+    assert result["questions"][0]["options"] == ["1~5명", "6~20명", "21~50명", "51명 이상"]
+
+
+def test_parse_and_validate_json_question_options_not_list():
+    raw_response = json.dumps({
+                "round_number": 1,
+                "questions": [
+                    {
+                        "question": "[MOCK] 현재 이 업무에 몇 명이 함께 참여하나요?",
+                        "slot_id": "[MOCK] C-01",
+                        "category": "[MOCK] 팀 규모",
+                        "priority": "required",
+                        "options": "1~5명",
+                    }
+                ],
+                "can_finish_now": False,
+            }, ensure_ascii=False)
+    with pytest.raises(TypeError):
+        parse_and_validate_json(raw_response, QuestionBatch)
