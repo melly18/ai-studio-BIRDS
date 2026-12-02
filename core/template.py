@@ -86,6 +86,10 @@ _REPORT_INSTRUCTIONS = """\
 - contract_warnings가 있는 툴은 해당 주의 문구를 포함한다.
 - 각 후보 세트에 장점, matching_reasons, tradeoffs, recommendations를 포함한다.
 - 근거가 없는 수치와 기능을 만들어내지 않는다.
+- summary, title, matching_reasons, tradeoffs, recommendations, approval_summary 등
+  사용자에게 보이는 문장에는 C-01, P1-S01, P1~P5 같은 내부 코드를 쓰지 않는다.
+  슬롯은 slot_schema의 이름(예: 팀 규모, 예산 범위)으로, 프로세스는 이름(예: 개발,
+  디자인)으로 표현한다.
 
 출력 형식:
 {
