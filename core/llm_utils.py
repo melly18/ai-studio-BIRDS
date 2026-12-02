@@ -1,6 +1,7 @@
 import json
 import re
 import os
+from turtle import st
 from dotenv import load_dotenv
 from datetime import datetime
 import anthropic
@@ -361,8 +362,15 @@ def log_usage(response):
         "output_tokens": out_tok,
         "stop_reason": getattr(response, "stop_reason", None),
     })
+    usage = response.usage
+    cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    print(
+        f"input={usage.input_tokens}, "
+        f"cache_write={cache_write}, cache_read={cache_read}"
+    )
 
-def call_llm_request(prompt: str) -> str:
+def call_llm_request(prompt: str, slot_schema: str) -> str:
     """
     요청된 프롬프트를 LLM에 전달하고 응답을 반환한다. 현재는 모의 응답을 반환하도록 설정되어 있다.
     Args:
@@ -387,7 +395,19 @@ def call_llm_request(prompt: str) -> str:
     max_tokens=10000,
     thinking={"type": "disabled"},
     messages=[
-    {"role": "user", "content": prompt}
+    {"role": "user", "content": [
+                # [블록 1] 캐시할 고정 JSON 데이터 (반드시 앞에 배치)
+                {
+                    "type": "text",
+                    "text": f"<데이터>\n{slot_schema}\n</데이터>",
+                    "cache_control": {"type": "ephemeral"}
+                },
+                # [블록 2] 매번 바뀌는 프롬프트 (cache_control 없음)
+                {
+                    "type": "text",
+                    "text": prompt
+                }
+            ]}
     ],
     )
     log_usage(response)

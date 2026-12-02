@@ -26,7 +26,7 @@ def captured_prompts(monkeypatch):
     """call_llm_request를 mock으로 바꾸고 전달된 프롬프트를 기록한다."""
     prompts: list[str] = []
 
-    def fake_call(prompt: str) -> str:
+    def fake_call(prompt: str, _slot_schema: str) -> str:
         prompts.append(prompt)
         return llm._call_llm_request_mock(prompt)
 
@@ -93,7 +93,7 @@ def test_llm_response_is_requested_again_once_after_parse_error(monkeypatch):
     ])
     prompts: list[str] = []
 
-    def fake_call(prompt: str) -> str:
+    def fake_call(prompt: str, _slot_schema: str) -> str:
         prompts.append(prompt)
         return next(responses)
 
@@ -112,7 +112,9 @@ def test_llm_parse_error_preserves_final_raw_response(monkeypatch):
     """재요청 후에도 파싱에 실패하면 최종 응답 원문을 예외에 보존한다."""
     responses = iter(["invalid JSON", "still invalid"])
     monkeypatch.setattr(llm, "USE_MOCK", True)
-    monkeypatch.setattr(llm, "call_llm_request", lambda _prompt: next(responses))
+    monkeypatch.setattr(
+        llm, "call_llm_request", lambda _prompt, _slot_schema: next(responses)
+    )
 
     with pytest.raises(backend.LLMResponseError) as error:
         backend._call_and_parse_llm_response(
@@ -133,14 +135,20 @@ def test_llm_request_retry_uses_exponential_backoff(monkeypatch, error_name):
     monkeypatch.setattr(backend.time, "sleep", waits.append)
     calls = 0
 
-    def fake_call(prompt: str) -> str:
+    def fake_call(prompt: str, slot_schema: str) -> str:
         nonlocal calls
         calls += 1
         assert prompt == "test prompt"
+        assert slot_schema == '{"slots":{}}'
         if calls < 3:
             raise TemporaryAPIError()
         return "response"
 
+    def fake_load_static_json(path: str) -> str:
+        assert path == backend.DEFAULT_SCHEMA_PATH
+        return '{"slots":{}}'
+
+    monkeypatch.setattr(backend.dp, "load_static_json", fake_load_static_json)
     monkeypatch.setattr(llm, "call_llm_request", fake_call)
     response = backend._call_with_retry("test prompt", max_retries=3)
 
