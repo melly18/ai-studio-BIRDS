@@ -276,49 +276,49 @@ def _call_llm_request_mock(prompt: str) -> str:
                 "questions": [
                     {
                         "question": "[MOCK] 현재 이 업무에 몇 명이 함께 참여하나요?",
-                        "slot_id": "[MOCK] C-01",
+                        "slot_id": "C-01",
                         "category": "[MOCK] 팀 규모",
                         "priority": "required",      #파싱 함수 로직을 위한 mock 제거
                     },
                     {
                         "question": "[MOCK] 현재 사용 중인 도구는 무엇인가요?",
-                        "slot_id": "[MOCK] C-02",
+                        "slot_id": "C-02",
                         "category": "[MOCK] 현재 사용 도구",
                         "priority": "required",
                     },
                     {
                         "question": "[MOCK] 월 예산 범위는 어느 정도인가요?",
-                        "slot_id": "[MOCK] C-03",
+                        "slot_id": "C-03",
                         "category": "[MOCK] 예산 범위",
                         "priority": "required",
                     },
                     {
                         "question": "[MOCK] 현재 업무에서 가장 큰 병목은 무엇인가요?",
-                        "slot_id": "[MOCK] C-04",
+                        "slot_id": "C-04",
                         "category": "[MOCK] 핵심 병목",
                         "priority": "required",
                     },
                     {
                         "question": "[MOCK] 이 업무와 연동이 필요한 다른 시스템이나 도구가 있나요?",
-                        "slot_id": "[MOCK] C-05",
+                        "slot_id": "C-05",
                         "category": "[MOCK] 연동 필요 대상",
                         "priority": "conditional",
                     },
                     {
                         "question": "[MOCK] 이 업무에서 준수해야 하는 보안 또는 규정 요건이 있나요?",
-                        "slot_id": "[MOCK] C-06",
+                        "slot_id": "C-06",
                         "category": "[MOCK] 보안·규정 요건",
                         "priority": "conditional",
                     },
                     {
                         "question": "[MOCK] 이 업무를 수행하는 구성원의 IT 숙련도 수준은 어느 정도인가요?",
-                        "slot_id": "[MOCK] C-07",
+                        "slot_id": "C-07",
                         "category": "[MOCK] 구성원 IT 숙련도",
                         "priority": "optional",
                     },
                     {
                         "question": "[MOCK] 이 업무가 하루/한 달에 대략 몇 건인가요?",
-                        "slot_id": "[MOCK] C-08",
+                        "slot_id": "C-08",
                         "category": "[MOCK] 업무 빈도·볼륨",
                         "priority": "optional",
                     }
@@ -333,7 +333,7 @@ def _call_llm_request_mock(prompt: str) -> str:
                  "process_code": "[MOCK] P3",
                 "summary": "[MOCK] 문서와 프로젝트 관리 업무의 현재 상태를 정리했습니다.",
                 "filled_slots": {},
-                "missing_slots": ["[MOCK] C-01", "[MOCK] C-02", "[MOCK] C-03", "[MOCK] C-04"],
+                "missing_slots": ["C-01", "C-02", "C-03", "C-04"],
                 "workflow_summary": "[MOCK] 문서와 프로젝트 태스크를 함께 관리합니다.",
                 "bottleneck_memo": "[MOCK] 병목 정보가 아직 충분하지 않습니다.",
                 "culture_notes": "",
