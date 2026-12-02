@@ -194,11 +194,11 @@ def run_pipeline_from_data(
     )
 
     question_prompt = build_prompt_template("question", state, analysis_summary)
-    question_raw = call_llm_request(question_prompt)
+    question_raw = call_llm_request(question_prompt, schema)
     question_batch = parse_and_validate_json(question_raw, QuestionBatch)
 
     report_prompt = build_prompt_template("report", state, analysis_summary)
-    report_raw = call_llm_request(report_prompt)
+    report_raw = call_llm_request(report_prompt, schema)
     final_report = parse_and_validate_json(report_raw, FinalReport)
 
     return {
