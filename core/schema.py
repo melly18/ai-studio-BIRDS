@@ -18,7 +18,7 @@ class QuestionItem(TypedDict):
 class QuestionBatch(TypedDict):
     round_number: int
     questions: list[QuestionItem]
-    can_finish_now: bool
+    can_finish_now: NotRequired[bool]
 
 
 class ConversationState(TypedDict, total=False):

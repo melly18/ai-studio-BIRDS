@@ -7,6 +7,7 @@ UI(app.py)와 데이터 가공 로직을 철저히 분리하기 위해,
 
 from __future__ import annotations
 
+from copy import deepcopy
 import inspect
 from pathlib import Path
 from typing import Any, IO
@@ -28,6 +29,17 @@ DEFAULT_SCHEMA_PATH = str(DATA_DIR / "slot_schema.json")
 # 정제 스키마(data_processing.CLEAN_OUTPUT_COLUMNS) 기준 컬럼명
 COST_COL = "monthly_cost_krw"
 SERVICE_COL = "service_name"
+
+WORK_TYPE_PROCESS_CODES = {
+    "개발": "P1",
+    "디자인": "P2",
+    "문서/PM": "P3",
+    "세일즈": "P4",
+    "경영지원": "P5",
+}
+PROCESS_SLOT_COUNTS = {"P1": 10, "P2": 9, "P3": 10, "P4": 11, "P5": 12}
+COMMON_SLOT_IDS = [f"C-{index:02d}" for index in range(1, 9)]
+MAX_QUESTIONS_PER_PAGE = 5
 
 
 class LLMResponseError(ValueError):
@@ -151,7 +163,7 @@ def run_audit_from_df(
 
     Returns:
         정제된 DataFrame(clean_df), 누수 분석(seat_leakage), 중복 분석(duplicate_tags),
-        Mock LLM 결과(llm_questions, llm_report)를 담은 딕셔너리.
+        그리고 질문 생성을 진단 시작 후로 미루기 위한 빈 llm_questions를 담은 딕셔너리.
 
     Raises:
         ValueError: 입력 데이터가 비어 있거나 필수 컬럼이 누락된 경우.
@@ -180,26 +192,6 @@ def run_audit_from_df(
         qa.detect_duplicate_tags, masked_df, catalog
     )
 
-    # 3. Mock LLM 진단 연동 (llm_utils.py 실제 시그니처 호출)
-    initial_state: dict[str, Any] = {
-        "process_codes": ["P1", "P2", "P3", "P4", "P5"],
-        "filled_slots": {},
-        "missing_slots": ["C-01", "C-02", "C-03", "C-04"],
-    }
-    extra_data: dict[str, Any] = _to_json_safe(
-        {
-            "seat_leakage": seat_leakage,
-            "duplicate_tags": duplicate_tags,
-        }
-    )
-
-    question_prompt = llm.build_prompt_template(
-        "question", initial_state, extra_data
-    )
-    llm_questions = _call_and_parse_llm_response(
-        question_prompt, llm.QuestionBatch
-    )
-
     return {
         "clean_df": masked_df,
         "clean_warnings": clean_warnings,
@@ -207,7 +199,11 @@ def run_audit_from_df(
         "warning_count": len(clean_warnings),
         "seat_leakage": seat_leakage,
         "duplicate_tags": duplicate_tags,
-        "llm_questions": llm_questions,
+        "llm_questions": {
+            "round_number": 1,
+            "questions": [],
+            "can_finish_now": False,
+        },
     }
 
 
@@ -342,11 +338,17 @@ def get_ai_reply(
     if not isinstance(state, dict):
         raise TypeError("messages['state'] must be a dict")
 
-    missing_slots = list(state.get("missing_slots", []))
     filled_slots = dict(state.get("filled_slots", {}))
     skipped_slots = list(state.get("skipped_slots", []))
+    unavailable_slots = set(filled_slots) | set(skipped_slots)
+    missing_slots = [
+        slot_id
+        for slot_id in state.get("missing_slots", [])
+        if slot_id not in unavailable_slots
+    ]
     if not missing_slots:
         return []
+    missing_slot_set = set(missing_slots)
 
     prompt_state = dict(state)
     prompt_state["filled_slots"] = filled_slots
@@ -361,71 +363,230 @@ def get_ai_reply(
 
     returned_items = batch.get("questions", [])
     questions: list[dict[str, Any]] = []
-    for index, item in enumerate(returned_items):
-        if index >= len(missing_slots):
-            break
-        questions.append({
+    used_slots: set[str] = set()
+    for item in returned_items:
+        slot_id = str(item.get("slot_id", ""))
+        if slot_id not in missing_slot_set or slot_id in used_slots:
+            continue
+        used_slots.add(slot_id)
+        question = {
             "question": str(item["question"]),
-            "slot_id": str(missing_slots[index]),
+            "slot_id": slot_id,
             "category": str(item.get("category", "추가 정보")),
             "priority": str(item.get("priority", "optional")),
-        })
+        }
+        options = item.get("options")
+        if isinstance(options, list):
+            question["options"] = [str(option) for option in options]
+        questions.append(question)
     return questions
 
 
 def initialize_chat(
     audit_result: dict[str, Any],
     session_id: str,
+    work_types: list[str],
 ) -> dict[str, Any]:
-    """audit_result의 llm_questions를 초기 ConversationState로 변환한다."""
-    llm_questions = audit_result.get("llm_questions", {})
-    question_items = llm_questions.get("questions", []) if isinstance(llm_questions, dict) else []
-    questions: list[dict[str, Any]] = []
-    for index, item in enumerate(question_items):
-        if not isinstance(item, dict) or not item.get("question"):
-            continue
-        questions.append({
-            "question": str(item["question"]),
-            "slot_id": str(item.get("slot_id", f"NA-{index + 1:02d}")),
-            "category": str(item.get("category", "추가 정보")),
-            "priority": str(item.get("priority", "optional")),
-        })
+    """선택한 업무 프로세스에 맞는 대화 상태를 만들고 질문 생성은 지연한다."""
+    if not work_types:
+        raise ValueError("주 업무를 하나 이상 선택해야 합니다.")
+
+    selected_work_types = list(dict.fromkeys(work_types))
+    unsupported_types = [
+        work_type
+        for work_type in selected_work_types
+        if work_type not in WORK_TYPE_PROCESS_CODES
+    ]
+    if unsupported_types:
+        raise ValueError(f"지원하지 않는 주 업무입니다: {unsupported_types}")
+
+    process_codes = list(dict.fromkeys(
+        WORK_TYPE_PROCESS_CODES[work_type]
+        for work_type in selected_work_types
+    ))
+    missing_slots = list(COMMON_SLOT_IDS)
+    for process_code in process_codes:
+        missing_slots.extend(
+            f"{process_code}-S{index:02d}"
+            for index in range(1, PROCESS_SLOT_COUNTS[process_code] + 1)
+        )
 
     state: dict[str, Any] = {
         "session_id": session_id,
-        "round_number": int(llm_questions.get("round_number", 1)) if isinstance(llm_questions, dict) else 1,
-        "process_codes": ["P1", "P2", "P3", "P4", "P5"],
+        "round_number": 1,
+        "process_codes": process_codes,
+        "selected_work_types": selected_work_types,
         "filled_slots": {},
-        "missing_slots": [item["slot_id"] for item in questions],
+        "missing_slots": missing_slots,
         "skipped_slots": [],
-        "question_history": [
-            {
-                "slot_id": item["slot_id"],
-                "question": item["question"],
-                "round_number": int(llm_questions.get("round_number", 1)) if isinstance(llm_questions, dict) else 1,
-            }
-            for item in questions
-        ],
+        "question_history": [],
         "answer_history": [],
-        "can_finish_now": bool(llm_questions.get("can_finish_now", False)) if isinstance(llm_questions, dict) else False,
-        "current_questions": questions,
+        "can_finish_now": False,
+        "current_questions": [],
         "end_reason": None,
     }
-    chat_history = (
-        [{"role": "assistant", "content": questions[0]["question"]}]
-        if questions
-        else []
-    )
     audit_context = _to_json_safe({
         "seat_leakage": audit_result.get("seat_leakage", []),
         "duplicate_tags": audit_result.get("duplicate_tags", []),
     })
     return {
         "state": state,
-        "questions": questions,
-        "chat_history": chat_history,
+        "questions": [],
+        "chat_history": [],
         "audit_context": audit_context,
     }
+
+
+def generate_chat_question_page(
+    state: dict[str, Any],
+    audit_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """현재 미응답 슬롯에 대한 질문 묶음을 생성한다."""
+    next_state = dict(state)
+    if not next_state.get("missing_slots"):
+        next_state["current_questions"] = []
+        next_state["end_reason"] = "completed"
+        return {
+            "state": next_state,
+            "state_before": deepcopy(next_state),
+            "questions": [],
+            "finished": True,
+        }
+
+    state_before = deepcopy(next_state)
+    questions = get_ai_reply(
+        {"messages": [], "state": next_state},
+        audit_context,
+    )[:MAX_QUESTIONS_PER_PAGE]
+    if not questions:
+        next_state["current_questions"] = []
+        next_state["end_reason"] = "no_questions"
+        return {
+            "state": next_state,
+            "state_before": state_before,
+            "questions": [],
+            "finished": True,
+        }
+
+    next_state["current_questions"] = questions
+    next_state["end_reason"] = None
+    return {
+        "state": next_state,
+        "state_before": state_before,
+        "questions": questions,
+        "finished": False,
+    }
+
+
+def rewind_chat_to_page(
+    state_before: dict[str, Any],
+    questions: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """이전 페이지 시작 시점의 상태를 복원해 해당 질문 묶음부터 재개한다."""
+    restored_state = deepcopy(state_before)
+    restored_state["current_questions"] = deepcopy(questions)
+    restored_state["end_reason"] = None
+    restored_state["user_requested_finish"] = False
+    return restored_state
+
+
+def _record_chat_page_answers(
+    state: dict[str, Any],
+    answers: dict[str, str],
+    skipped_slots: list[str],
+    *,
+    require_all_answers: bool,
+) -> dict[str, Any]:
+    questions = list(state.get("current_questions", []))
+    question_slot_ids = [str(question["slot_id"]) for question in questions]
+    question_slot_set = set(question_slot_ids)
+    skipped_set = set(skipped_slots)
+
+    if set(answers) - question_slot_set or skipped_set - question_slot_set:
+        raise ValueError("현재 질문에 포함되지 않은 문항이 제출되었습니다.")
+    if set(answers) & skipped_set:
+        raise ValueError("한 문항을 답변과 스킵으로 동시에 제출할 수 없습니다.")
+    for slot_id in question_slot_ids:
+        if slot_id in skipped_set:
+            continue
+        if slot_id not in answers and not require_all_answers:
+            continue
+        answer = answers.get(slot_id)
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("답변하거나 스킵하지 않은 문항이 있습니다.")
+
+    next_state = dict(state)
+    next_state["filled_slots"] = dict(next_state.get("filled_slots", {}))
+    next_state["missing_slots"] = list(next_state.get("missing_slots", []))
+    next_state["skipped_slots"] = list(next_state.get("skipped_slots", []))
+    next_state["answer_history"] = list(next_state.get("answer_history", []))
+    next_state["question_history"] = list(next_state.get("question_history", []))
+    round_number = int(next_state.get("round_number", 1))
+
+    for question in questions:
+        slot_id = str(question["slot_id"])
+        next_state["question_history"].append({
+            "slot_id": slot_id,
+            "question": question["question"],
+            "round_number": round_number,
+        })
+        if slot_id in skipped_set:
+            next_state["missing_slots"] = [
+                missing_slot
+                for missing_slot in next_state["missing_slots"]
+                if missing_slot != slot_id
+            ]
+            if slot_id not in next_state["skipped_slots"]:
+                next_state["skipped_slots"].append(slot_id)
+            continue
+
+        if slot_id not in answers:
+            continue
+
+        cleaned_answer = answers[slot_id].strip()
+        next_state["missing_slots"] = [
+            missing_slot
+            for missing_slot in next_state["missing_slots"]
+            if missing_slot != slot_id
+        ]
+        next_state["filled_slots"][slot_id] = {
+            "value": cleaned_answer,
+            "source": "user",
+            "evidence": cleaned_answer,
+            "round_number": round_number,
+        }
+        next_state["answer_history"].append({
+            "slot_id": slot_id,
+            "answer": cleaned_answer,
+            "round_number": round_number,
+        })
+
+    return next_state
+
+
+def submit_chat_page(
+    state: dict[str, Any],
+    answers: dict[str, str],
+    skipped_slots: list[str],
+    audit_context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """현재 질문 묶음의 답변/스킵을 검증하고 다음 묶음을 생성한다."""
+    next_state = _record_chat_page_answers(
+        state,
+        answers,
+        skipped_slots,
+        require_all_answers=True,
+    )
+    round_number = int(next_state.get("round_number", 1))
+    next_state["current_questions"] = []
+    if not next_state["missing_slots"]:
+        next_state["round_number"] = round_number
+        next_state["end_reason"] = "completed"
+        return {"state": next_state, "questions": [], "finished": True}
+
+    next_state["round_number"] = round_number + 1
+    page_result = generate_chat_question_page(next_state, audit_context)
+    return page_result
 
 
 def submit_chat_answer(
@@ -470,7 +631,7 @@ def submit_chat_answer(
     next_state["round_number"] = round_number
     next_question = next_state["current_questions"][0] if next_state["current_questions"] else None
     if next_question is None:
-        next_state["round_number"] += 1
+        next_state["round_number"] = round_number + 1
         refill = get_ai_reply(
             {
                 "messages": [{"role": "user", "content": cleaned_answer}],
@@ -482,6 +643,7 @@ def submit_chat_answer(
             next_state["current_questions"] = refill
             next_question = refill[0]
         else:
+            next_state["round_number"] = round_number
             next_state["end_reason"] = "completed"
     return {
         "state": next_state,
@@ -511,23 +673,26 @@ def skip_chat_question(
     next_state["current_questions"] = [
         item for item in next_state["current_questions"] if item["slot_id"] != slot_id
     ]
+    round_number = int(next_state.get("round_number", 1))
     next_state["question_history"].append({
         "slot_id": slot_id,
         "question": question["question"],
-        "round_number": int(next_state.get("round_number", 1)),
+        "round_number": round_number,
     })
-    next_state["round_number"] = int(next_state.get("round_number", 1))
+    next_state["round_number"] = round_number
     next_question = next_state["current_questions"][0] if next_state["current_questions"] else None
     if next_question is None:
-        next_state["round_number"] += 1
+        prompt_state = dict(next_state)
+        prompt_state["round_number"] = round_number + 1
         refill = get_ai_reply(
             {
                 "messages": [{"role": "system", "content": "사용자가 질문을 스킵했습니다."}],
-                "state": next_state,
+                "state": prompt_state,
             },
             audit_context,
         )
         if refill:
+            next_state["round_number"] = round_number + 1
             next_state["current_questions"] = refill
             next_question = refill[0]
         else:
@@ -539,9 +704,18 @@ def skip_chat_question(
     }
 
 
-def skip_whole_chat(state: dict[str, Any]) -> dict[str, Any]:
-    """전체 챗봇 상호작용을 종료한다."""
-    next_state = dict(state)
+def skip_whole_chat(
+    state: dict[str, Any],
+    answers: dict[str, str] | None = None,
+    skipped_slots: list[str] | None = None,
+) -> dict[str, Any]:
+    """현재 페이지의 입력을 반영한 뒤 전체 챗봇 상호작용을 종료한다."""
+    next_state = _record_chat_page_answers(
+        state,
+        answers or {},
+        skipped_slots or [],
+        require_all_answers=False,
+    )
     next_state["can_finish_now"] = True
     next_state["user_requested_finish"] = True
     next_state["current_questions"] = []

@@ -5,7 +5,19 @@ from turtle import st
 from dotenv import load_dotenv
 from datetime import datetime
 import anthropic
-from typing import Any, Literal, TypedDict, TypeVar, cast, get_args, get_origin, get_type_hints, is_typeddict
+from typing import (
+    Any,
+    Literal,
+    NotRequired,
+    Required,
+    TypedDict,
+    TypeVar,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
 
 from core.template import(
     _PURPOSES,
@@ -64,7 +76,7 @@ def _validate_typed_dict_keys(value: Any, schema: Any, path: str) -> None:
                 f"{path} contains unsupported keys: {sorted(extra_keys)!r}"
             )
 
-        annotations = get_type_hints(schema)
+        annotations = get_type_hints(schema, include_extras=True)
         # 재귀적으로 각 키의 값에 대해 타입 검증 수행
         for key, annotation in annotations.items():
             if key in value:
@@ -73,7 +85,9 @@ def _validate_typed_dict_keys(value: Any, schema: Any, path: str) -> None:
 
     origin = get_origin(schema)
     args = get_args(schema)
-    if origin is Literal:
+    if origin in (NotRequired, Required) and args:
+        _validate_typed_dict_keys(value, args[0], path)
+    elif origin is Literal:
         # 허용된 Literal 값 중 하나인지 확인
         if not any(
             type(value) is type(expected) and value == expected
@@ -269,56 +283,56 @@ def _call_llm_request_mock(prompt: str) -> str:
                 "questions": [
                     {
                         "question": "[MOCK] 현재 이 업무에 몇 명이 함께 참여하나요?",
-                        "slot_id": "[MOCK] C-01",
+                        "slot_id": "C-01",
                         "category": "[MOCK] 팀 규모",
                         "priority": "required",      #파싱 함수 로직을 위한 mock 제거
                         "options": ["1~5명", "6~20명", "21~50명", "51명 이상"],
                     },
                     {
                         "question": "[MOCK] 현재 사용 중인 도구는 무엇인가요?",
-                        "slot_id": "[MOCK] C-02",
+                        "slot_id": "C-02",
                         "category": "[MOCK] 현재 사용 도구",
                         "priority": "required",
                         "options": ["Slack", "Notion", "Jira", "Google Workspace"],
                     },
                     {
                         "question": "[MOCK] 월 예산 범위는 어느 정도인가요?",
-                        "slot_id": "[MOCK] C-03",
+                        "slot_id": "C-03",
                         "category": "[MOCK] 예산 범위",
                         "priority": "required",
                         "options": ["월 10만 원 미만", "월 10~50만 원", "월 50~100만 원", "월 100만 원 이상"],
                     },
                     {
                         "question": "[MOCK] 현재 업무에서 가장 큰 병목은 무엇인가요?",
-                        "slot_id": "[MOCK] C-04",
+                        "slot_id": "C-04",
                         "category": "[MOCK] 핵심 병목",
                         "priority": "required",
                         "options": ["반복 수작업", "도구 간 정보 분산", "승인·보고 지연", "커뮤니케이션 누락"],
                     },
                     {
                         "question": "[MOCK] 이 업무와 연동이 필요한 다른 시스템이나 도구가 있나요?",
-                        "slot_id": "[MOCK] C-05",
+                        "slot_id": "C-05",
                         "category": "[MOCK] 연동 필요 대상",
                         "priority": "conditional",
                         "options": ["사내 메신저", "회계·ERP 시스템", "고객관리(CRM)", "연동 필요 없음"],
                     },
                     {
                         "question": "[MOCK] 이 업무에서 준수해야 하는 보안 또는 규정 요건이 있나요?",
-                        "slot_id": "[MOCK] C-06",
+                        "slot_id": "C-06",
                         "category": "[MOCK] 보안·규정 요건",
                         "priority": "conditional",
                         "options": ["개인정보 보호 요건", "업계 인증(ISMS 등)", "내부 보안 정책만 있음", "특별한 요건 없음"],
                     },
                     {
                         "question": "[MOCK] 이 업무를 수행하는 구성원의 IT 숙련도 수준은 어느 정도인가요?",
-                        "slot_id": "[MOCK] C-07",
+                        "slot_id": "C-07",
                         "category": "[MOCK] 구성원 IT 숙련도",
                         "priority": "optional",
                         "options": ["낮음 (기본 도구만 사용)", "보통 (협업 도구에 익숙)", "높음 (자동화·연동 직접 설정)"],
                     },
                     {
                         "question": "[MOCK] 이 업무가 하루/한 달에 대략 몇 건인가요?",
-                        "slot_id": "[MOCK] C-08",
+                        "slot_id": "C-08",
                         "category": "[MOCK] 업무 빈도·볼륨",
                         "priority": "optional",
                         # options 없음: UI의 주관식 입력 폴백 확인용
@@ -334,7 +348,7 @@ def _call_llm_request_mock(prompt: str) -> str:
                  "process_code": "[MOCK] P3",
                 "summary": "[MOCK] 문서와 프로젝트 관리 업무의 현재 상태를 정리했습니다.",
                 "filled_slots": {},
-                "missing_slots": ["[MOCK] C-01", "[MOCK] C-02", "[MOCK] C-03", "[MOCK] C-04"],
+                "missing_slots": ["C-01", "C-02", "C-03", "C-04"],
                 "workflow_summary": "[MOCK] 문서와 프로젝트 태스크를 함께 관리합니다.",
                 "bottleneck_memo": "[MOCK] 병목 정보가 아직 충분하지 않습니다.",
                 "culture_notes": "",

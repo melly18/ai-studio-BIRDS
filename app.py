@@ -48,6 +48,21 @@ if "llm_error_message" not in st.session_state:
 if "llm_raw_response" not in st.session_state:
     st.session_state.llm_raw_response = None
 
+for _key, _default in {
+    "survey_open": False,
+    "survey_work_type": [],
+    "survey_work_type_draft": [],
+    "survey_work_type_selection": [],
+    "survey_pages": [],
+    "survey_page_index": 0,
+    "survey_history_open": False,
+    "confirm_whole_skip_return_to_survey": False,
+    "chat_restart_page_index": None,
+    "chat_restart_return_to_survey": False,
+}.items():
+    if _key not in st.session_state:
+        st.session_state[_key] = _default
+
 # 사이드바 필터 위젯(key)의 기본값. 파일 교체 시 이 값으로 되돌린다.
 FILTER_DEFAULTS = {"dept_filter": "전체", "cycle_filter": "전체"}
 for _key, _default in FILTER_DEFAULTS.items():
@@ -69,6 +84,234 @@ def _format_llm_error(exc: Exception) -> str:
         return f"AI 응답 오류입니다. 다시 시도해 주세요."
     return f"예상치 못한 오류가 발생했습니다. 다시 시도해 주세요. ({type(exc).__name__})"
 
+def _survey_answer_key(page_index: int, slot_id: str) -> str:
+    return f"survey_answer_{page_index}_{slot_id}"
+
+
+def _survey_skip_key(page_index: int, slot_id: str) -> str:
+    return f"survey_skip_{page_index}_{slot_id}"
+
+
+def _survey_choice_key(page_index: int, slot_id: str) -> str:
+    return f"survey_choice_{page_index}_{slot_id}"
+
+
+def _survey_other_key(page_index: int, slot_id: str) -> str:
+    return f"survey_other_{page_index}_{slot_id}"
+
+
+def _toggle_survey_skip(page_index: int, slot_id: str) -> None:
+    key = _survey_skip_key(page_index, slot_id)
+    st.session_state[key] = not st.session_state.get(key, False)
+
+
+def _save_survey_page_draft() -> None:
+    pages = list(st.session_state.survey_pages)
+    if (
+        st.session_state.chat_state is None
+        or st.session_state.chat_finished
+        or not pages
+    ):
+        return
+
+    page_index = int(st.session_state.survey_page_index)
+    if page_index != len(pages) - 1:
+        return
+
+    page = dict(pages[page_index])
+    draft_answers = {}
+    draft_choices = {}
+    draft_other_answers = {}
+    draft_skipped_slots = []
+    saved_choices = page.get("draft_choices", {})
+    saved_answers = page.get("draft_answers", {})
+    saved_other_answers = page.get("draft_other_answers", {})
+    saved_skips = set(page.get("draft_skipped_slots", []))
+
+    for question in page["questions"]:
+        slot_id = str(question["slot_id"])
+        skip_key = _survey_skip_key(page_index, slot_id)
+        skipped = st.session_state.get(skip_key, slot_id in saved_skips)
+        if skipped:
+            draft_skipped_slots.append(slot_id)
+
+        raw_options = question.get("options")
+        options = (
+            [str(option) for option in raw_options]
+            if isinstance(raw_options, list)
+            else []
+        )
+        if options:
+            choice_key = _survey_choice_key(page_index, slot_id)
+            choice = st.session_state.get(
+                choice_key,
+                saved_choices.get(slot_id),
+            )
+            if choice is not None:
+                draft_choices[slot_id] = str(choice)
+                if choice == "기타":
+                    other_key = _survey_other_key(page_index, slot_id)
+                    other_answer = st.session_state.get(
+                        other_key,
+                        saved_other_answers.get(slot_id, ""),
+                    )
+                    if other_answer:
+                        draft_other_answers[slot_id] = str(other_answer)
+                        cleaned_other = str(other_answer).strip()
+                        if cleaned_other:
+                            draft_answers[slot_id] = f"기타({cleaned_other})"
+                else:
+                    draft_answers[slot_id] = str(choice)
+        else:
+            answer_key = _survey_answer_key(page_index, slot_id)
+            answer = st.session_state.get(
+                answer_key,
+                saved_answers.get(slot_id, ""),
+            )
+            if isinstance(answer, str) and answer.strip():
+                draft_answers[slot_id] = answer.strip()
+
+    page["draft_answers"] = draft_answers
+    page["draft_choices"] = draft_choices
+    page["draft_other_answers"] = draft_other_answers
+    page["draft_skipped_slots"] = draft_skipped_slots
+    pages[page_index] = page
+    st.session_state.survey_pages = pages
+
+
+def _survey_page_answer_text(page: dict, slot_id: str) -> str:
+    if (
+        slot_id in page.get("skipped_slots", [])
+        or slot_id in page.get("draft_skipped_slots", [])
+    ):
+        return "스킵"
+    choice = page.get("choices", {}).get(
+        slot_id,
+        page.get("draft_choices", {}).get(slot_id),
+    )
+    if choice == "기타":
+        other_answer = page.get("other_answers", {}).get(
+            slot_id,
+            page.get("draft_other_answers", {}).get(slot_id, ""),
+        )
+        return f"기타: {other_answer}" if other_answer else "기타 (내용 미입력)"
+    if choice is not None:
+        return str(choice)
+    return (
+        page.get("answers", {}).get(slot_id)
+        or page.get("draft_answers", {}).get(slot_id)
+        or "답변 없음"
+    )
+
+
+def _clear_survey_drafts_from(page_index: int) -> None:
+    for key in list(st.session_state.keys()):
+        if not key.startswith(
+            ("survey_answer_", "survey_choice_", "survey_other_", "survey_skip_")
+        ):
+            continue
+        parts = key.split("_", 3)
+        if len(parts) > 2 and parts[2].isdigit() and int(parts[2]) >= page_index:
+            st.session_state.pop(key, None)
+
+
+def _rewind_survey_to_page(page_index: int) -> None:
+    pages = list(st.session_state.survey_pages)
+    if page_index < 0 or page_index >= len(pages):
+        raise ValueError("초기화할 질문 페이지를 찾을 수 없습니다.")
+
+    target_page = pages[page_index]
+    restored_state = backend.rewind_chat_to_page(
+        target_page["state_before"],
+        target_page["questions"],
+    )
+    restarted_page = dict(target_page)
+    restarted_page.update({
+        "answers": {},
+        "choices": {},
+        "other_answers": {},
+        "skipped_slots": [],
+        "draft_answers": {},
+        "draft_choices": {},
+        "draft_other_answers": {},
+        "draft_skipped_slots": [],
+    })
+    st.session_state.chat_state = restored_state
+    st.session_state.chat_finished = False
+    st.session_state.chat_history = []
+    st.session_state.final_report = None
+    st.session_state.survey_pages = pages[:page_index] + [restarted_page]
+    st.session_state.survey_page_index = page_index
+    st.session_state.survey_history_open = False
+    st.session_state.survey_open = True
+    st.session_state.chat_restart_page_index = None
+    st.session_state.chat_restart_return_to_survey = False
+    _clear_survey_drafts_from(page_index)
+
+
+def _clear_survey_drafts() -> None:
+    for key in list(st.session_state.keys()):
+        if key.startswith(
+            ("survey_answer_", "survey_choice_", "survey_other_", "survey_skip_")
+        ):
+            st.session_state.pop(key, None)
+
+
+def _close_survey_dialog() -> None:
+    if st.session_state.chat_state is None:
+        selected = st.session_state.get("survey_work_type_selection")
+        if selected:
+            st.session_state.survey_work_type_draft = list(selected)
+    else:
+        _save_survey_page_draft()
+    st.session_state.survey_open = False
+    st.session_state.survey_history_open = False
+
+
+def _remember_work_type_selection() -> None:
+    st.session_state.survey_work_type_draft = (
+        list(st.session_state.survey_work_type_selection)
+    )
+
+
+def _navigate_to_previous_survey_page() -> None:
+    _save_survey_page_draft()
+    st.session_state.survey_page_index -= 1
+
+
+def _cancel_chat_restart() -> None:
+    st.session_state.survey_open = (
+        st.session_state.chat_restart_return_to_survey
+        and st.session_state.chat_state is not None
+    )
+    st.session_state.chat_restart_page_index = None
+    st.session_state.chat_restart_return_to_survey = False
+
+
+def _request_chat_restart(page_index: int) -> None:
+    _save_survey_page_draft()
+    st.session_state.chat_restart_page_index = page_index
+    st.session_state.chat_restart_return_to_survey = True
+    st.session_state.survey_open = False
+    st.session_state.confirm_chat_restart = True
+
+
+def _restart_chat_from_beginning() -> None:
+    st.session_state.chat_state = None
+    st.session_state.chat_history = []
+    st.session_state.chat_audit_context = None
+    st.session_state.chat_finished = False
+    st.session_state.final_report = None
+    st.session_state.survey_work_type = []
+    st.session_state.survey_work_type_draft = []
+    st.session_state.survey_work_type_selection = []
+    st.session_state.survey_pages = []
+    st.session_state.survey_page_index = 0
+    st.session_state.survey_history_open = False
+    st.session_state.chat_restart_page_index = None
+    st.session_state.chat_restart_return_to_survey = False
+    st.session_state.survey_open = True
+    _clear_survey_drafts()
 
 def _execute_llm_operation(operation: dict, initial_audit_data=None) -> bool:
     try:
@@ -82,6 +325,72 @@ def _execute_llm_operation(operation: dict, initial_audit_data=None) -> bool:
             st.session_state.audit_result = audit_result
             st.session_state.uploaded_file_id = operation["file_id"]
             st.session_state.detected_encoding = encoding
+        elif kind == "start_chat":
+            chat = backend.initialize_chat(
+                st.session_state.audit_result,
+                str(uploaded.file_id),
+                operation["work_types"],
+            )
+            page = backend.generate_chat_question_page(
+                chat["state"],
+                chat["audit_context"],
+            )
+            st.session_state.chat_state = page["state"]
+            st.session_state.chat_history = []
+            st.session_state.chat_audit_context = chat["audit_context"]
+            st.session_state.chat_finished = page["finished"]
+            st.session_state.final_report = None
+            st.session_state.survey_work_type = list(operation["work_types"])
+            st.session_state.survey_pages = [{
+                "round_number": page["state"]["round_number"],
+                "state_before": page["state_before"],
+                "questions": page["questions"],
+                "answers": {},
+                "choices": {},
+                "other_answers": {},
+                "skipped_slots": [],
+                "draft_answers": {},
+                "draft_choices": {},
+                "draft_other_answers": {},
+                "draft_skipped_slots": [],
+            }] if page["questions"] else []
+            st.session_state.survey_page_index = 0
+            st.session_state.survey_history_open = False
+            st.session_state.survey_open = True
+        elif kind == "submit_chat_page":
+            page = backend.submit_chat_page(
+                st.session_state.chat_state,
+                operation["answers"],
+                operation["skipped_slots"],
+                st.session_state.chat_audit_context,
+            )
+            pages = list(st.session_state.survey_pages)
+            current_page = dict(pages[-1])
+            current_page["answers"] = dict(operation["answers"])
+            current_page["choices"] = dict(operation["choices"])
+            current_page["other_answers"] = dict(operation["other_answers"])
+            current_page["skipped_slots"] = list(operation["skipped_slots"])
+            pages[-1] = current_page
+            if page["questions"]:
+                pages.append({
+                    "round_number": page["state"]["round_number"],
+                    "state_before": page["state_before"],
+                    "questions": page["questions"],
+                    "answers": {},
+                    "choices": {},
+                    "other_answers": {},
+                    "skipped_slots": [],
+                    "draft_answers": {},
+                    "draft_choices": {},
+                    "draft_other_answers": {},
+                    "draft_skipped_slots": [],
+                })
+            st.session_state.survey_pages = pages
+            st.session_state.survey_page_index = len(pages) - 1
+            st.session_state.chat_state = page["state"]
+            st.session_state.chat_finished = page["finished"]
+            if page["finished"]:
+                st.session_state.survey_open = False
         elif kind == "report":
             st.session_state.final_report = backend.generate_final_report(
                 st.session_state.chat_state,
@@ -197,6 +506,17 @@ def reset_upload_state() -> None:
     st.session_state.pending_llm_operation = None
     st.session_state.llm_error_message = None
     st.session_state.llm_raw_response = None
+    st.session_state.survey_open = False
+    st.session_state.survey_work_type = []
+    st.session_state.survey_work_type_draft = []
+    st.session_state.survey_work_type_selection = []
+    st.session_state.survey_pages = []
+    st.session_state.survey_page_index = 0
+    st.session_state.survey_history_open = False
+    st.session_state.chat_restart_page_index = None
+    st.session_state.chat_restart_return_to_survey = False
+    _clear_survey_drafts()
+    
     for key, default in FILTER_DEFAULTS.items():
         st.session_state[key] = default
 
@@ -400,138 +720,143 @@ with llm_tab:
         st.stop()
     elif st.session_state.chat_state is None:
         st.subheader("AI 어시스턴트와 함께하는 상세 진단")
-        st.write("AI 어시스턴트의 질문에 답변하면서 상세 진단을 진행합니다. 질문에 답변하거나 건너뛰면 다음 질문이 제시되며, 모든 질문이 완료될 경우 분석 결과를 확인할 수 있습니다.")
-        st.write("💡 진단을 시작하려면 아래 버튼을 눌러주세요.")
+        st.write("주 업무를 선택한 뒤 AI 질문에 답변하거나 스킵하면서 상세 진단을 진행합니다.")
         st.caption("상세 진단은 필터링과 관계없이 전체 결제 내역을 기반으로 진행됩니다.")
         if backend.llm.USE_MOCK:
             st.info("이 챗봇은 실제 LLM이 아닌 모의(MOCK) LLM을 사용하여 동작합니다.")
         else:
             st.info("✅ 실제 Claude AI와 연동됩니다.")
         if st.button("진단 시작하기", type="primary"):
-            chat = backend.initialize_chat(result, str(uploaded.file_id))
-            st.session_state.chat_state = chat["state"]
-            st.session_state.chat_history = chat["chat_history"]
-            st.session_state.chat_audit_context = chat["audit_context"]
-            st.session_state.chat_finished = False
+            st.session_state.survey_work_type_selection = (
+                list(st.session_state.survey_work_type_draft)
+            )
+            st.session_state.survey_open = True
             st.rerun()
-    else:
-        with st.container(height=336, border=False):
-            for message in st.session_state.chat_history:
-                role = message["role"]
-                if role == "assistant":
-                    with st.chat_message("assistant", avatar="🦅"):
-                        st.markdown(message["content"])
-                elif role == "user":
-                    with st.chat_message("user", avatar="👤"):
-                        st.markdown(message["content"])
-                else:
-                    st.caption(message["content"])
-    
+    elif st.session_state.chat_finished:
         state = st.session_state.chat_state
-        questions = state.get("current_questions", [])
-    
-        if st.session_state.chat_finished or not questions:
-            if state.get("end_reason") == "skipped":
-                st.success("전체 프로세스를 스킵했습니다.")
-            else:
-                st.success("모든 질문에 대해 답변하셨습니다. 이제 분석 결과를 확인할 수 있습니다.")
-            if st.session_state.final_report is None:
-                if st.button("분석 결과 보러가기", type="primary", width="stretch"):
-                    _start_llm_operation(
-                        "report",
-                        "최종 분석 결과를 생성하는 중입니다...",
-                    )
-
-            final_report = st.session_state.final_report
-            if final_report is not None:
-                st.subheader("최종 분석 결과")
-                st.markdown(final_report["summary"])
-
-                candidate_sets = final_report["candidate_sets"]
-                if not candidate_sets:
-                    st.info("현재 조건에 맞는 추천 후보가 없습니다.")
-                for candidate in candidate_sets:
-                    with st.container(border=True):
-                        st.markdown(f"### {candidate.get('title', '추천 후보')}")
-                        metric_columns = st.columns(3)
-                        metrics = (
-                            ("적합도", "fit_percent", "%"),
-                            ("월 예상 비용", "monthly_cost_krw", "원"),
-                            ("월 예상 절감액", "monthly_saving_krw", "원"),
-                        )
-                        for column, (label, key, suffix) in zip(metric_columns, metrics):
-                            value = candidate.get(key)
-                            if isinstance(value, (int, float)):
-                                value_text = f"{value:,}"
-                            else:
-                                value_text = str(value) if value is not None else "정보 없음"
-                            column.metric(label, f"{value_text}{suffix}")
-
-                        for key, label in (
-                            ("matching_reasons", "적합 이유"),
-                            ("tradeoffs", "고려 사항"),
-                            ("recommendations", "권장 사항"),
-                        ):
-                            items = candidate.get(key, [])
-                            if items:
-                                with st.expander(f"**{label}**"):
-                                    for item in items:
-                                        st.markdown(f"- {item}")
-                        if candidate.get("approval_summary"):
-                            st.info(candidate["approval_summary"])
-
-            with st.expander("🔒 LLM 전송 데이터 미리보기 (보안·디버깅)", expanded=False):
-                st.caption(
-                    "최종 리포트 생성 시 LLM에 전달되는 분석 요약입니다. "
-                    "원본 CSV 행은 포함되지 않으며 개인정보 키는 제거됩니다."
-                )
-                st.json(
-                    backend.get_llm_summary_preview(
-                        st.session_state.chat_audit_context
-                    )
-                )
-            st.divider()
-            if st.button("진단 기록 초기화"):
-                st.session_state.confirm_chat_restart = True
+        if state.get("end_reason") == "skipped":
+            st.success("전체 프로세스를 스킵했습니다.")
+        elif state.get("end_reason") == "no_questions":
+            st.success("추가 질문이 없어 진단을 마쳤습니다. 분석 결과를 확인해 주세요.")
         else:
-            question = questions[0]
-            answer_col, skip_col = st.columns([5, 1])
-            with answer_col:
-                answer = st.chat_input("LLM 질문에 대한 답변을 입력하세요")
-            with skip_col:
-                skipped = st.button("⏩ 스킵")
-            if answer:
-                _start_llm_operation(
-                    "answer",
-                    "답변을 반영하는 중입니다...",
-                    answer=answer,
-                    question=question,
-                )
-            if skipped:
-                _start_llm_operation(
-                    "skip_question",
-                    "질문을 건너뛰는 중입니다...",
-                    question=question,
-                )
-            whole_skip_col, reset_col = st.columns(2)
-            with whole_skip_col:
-                if st.button("전체 프로세스 스킵", width="stretch"):
-                    st.session_state.confirm_whole_skip = True
-            with reset_col:
-                if st.button("진단 기록 초기화", width="stretch"):
-                    st.session_state.confirm_chat_restart = True
+            st.success("모든 질문에 답변하거나 스킵했습니다. 분석 결과를 확인할 수 있습니다.")
 
-@st.dialog("진단 기록 초기화", icon="⚠️")
+        if st.session_state.final_report is None:
+            if st.button("분석 결과 보러가기", type="primary", width="stretch"):
+                _start_llm_operation(
+                    "report",
+                    "최종 분석 결과를 생성하는 중입니다...",
+                )
+
+        final_report = st.session_state.final_report
+        if final_report is not None:
+            st.subheader("최종 분석 결과")
+            st.markdown(final_report["summary"])
+
+            candidate_sets = final_report["candidate_sets"]
+            if not candidate_sets:
+                st.info("현재 조건에 맞는 추천 후보가 없습니다.")
+            for candidate in candidate_sets:
+                with st.container(border=True):
+                    st.markdown(f"### {candidate.get('title', '추천 후보')}")
+                    metric_columns = st.columns(3)
+                    metrics = (
+                        ("적합도", "fit_percent", "%"),
+                        ("월 예상 비용", "monthly_cost_krw", "원"),
+                        ("월 예상 절감액", "monthly_saving_krw", "원"),
+                    )
+                    for column, (label, key, suffix) in zip(metric_columns, metrics):
+                        value = candidate.get(key)
+                        if isinstance(value, (int, float)):
+                            value_text = f"{value:,}"
+                        else:
+                            value_text = str(value) if value is not None else "정보 없음"
+                        column.metric(label, f"{value_text}{suffix}")
+
+                    for key, label in (
+                        ("matching_reasons", "적합 이유"),
+                        ("tradeoffs", "고려 사항"),
+                        ("recommendations", "권장 사항"),
+                    ):
+                        items = candidate.get(key, [])
+                        if items:
+                            with st.expander(f"**{label}**"):
+                                for item in items:
+                                    st.markdown(f"- {item}")
+                    if candidate.get("approval_summary"):
+                        st.info(candidate["approval_summary"])
+
+        if st.button("이전 답변 보러 가기"):
+            st.session_state.survey_history_open = True
+            st.session_state.survey_page_index = 0
+            st.session_state.survey_open = True
+            st.rerun()
+
+        with st.expander("🔒 LLM 전송 데이터 미리보기 (보안·디버깅)", expanded=False):
+            st.caption(
+                "최종 리포트 생성 시 LLM에 전달되는 분석 요약입니다. "
+                "원본 CSV 행은 포함되지 않으며 개인정보 키는 제거됩니다."
+            )
+            st.json(
+                backend.get_llm_summary_preview(
+                    st.session_state.chat_audit_context
+                )
+            )
+        if st.button("진단 기록 초기화"):
+            st.session_state.chat_restart_page_index = None
+            st.session_state.chat_restart_return_to_survey = False
+            st.session_state.confirm_chat_restart = True
+    else:
+        st.info(
+            f"{' / '.join(st.session_state.survey_work_type)} 업무의 상세 질문에 답변 중입니다. "
+            "질문을 이어가거나 이전 답변을 확인할 수 있습니다."
+        )
+        if st.button("설문 이어서 하기", type="primary"):
+            st.session_state.survey_open = True
+            st.rerun()
+        skip_col, reset_col = st.columns(2)
+        with skip_col:
+            if st.button("전체 프로세스 스킵", width="stretch"):
+                st.session_state.confirm_whole_skip_return_to_survey = False
+                st.session_state.confirm_whole_skip = True
+        with reset_col:
+            if st.button("진단 기록 초기화", width="stretch"):
+                st.session_state.chat_restart_page_index = None
+                st.session_state.chat_restart_return_to_survey = False
+                st.session_state.confirm_chat_restart = True
+
+@st.dialog(
+    "진단 초기화",
+    icon="⚠️",
+    on_dismiss=_cancel_chat_restart,
+)
 def confirm_chat_restart() -> None:
-    st.warning("이전 대화 기록과 입력한 답변이 모두 초기화됩니다.")
-    if st.button("새로 시작하기", type="primary", width="stretch"):
-        chat = backend.initialize_chat(result, str(uploaded.file_id))
-        st.session_state.chat_state = chat["state"]
-        st.session_state.chat_history = chat["chat_history"]
-        st.session_state.chat_audit_context = chat["audit_context"]
-        st.session_state.chat_finished = False
-        st.session_state.final_report = None
+    target_index = st.session_state.chat_restart_page_index
+    if target_index is None:
+        st.warning("이전 대화와 모든 답변을 지우고 진단을 처음부터 시작합니다.")
+    else:
+        round_number = st.session_state.survey_pages[target_index].get(
+            "round_number",
+            target_index + 1,
+        )
+        st.warning(
+            f"{round_number}단계부터 다시 시작하면 이 페이지와 이후의 "
+            "대화 및 답변이 초기화됩니다."
+        )
+
+    if st.button("완전히 처음부터 시작", type="primary", width="stretch"):
+        _restart_chat_from_beginning()
         st.rerun()
+
+    if target_index is not None:
+        if st.button("이 페이지부터 다시 시작", width="stretch"):
+            _rewind_survey_to_page(target_index)
+            st.rerun()
+
+    if st.button("취소", width="stretch"):
+        _cancel_chat_restart()
+        st.rerun()
+
 
 @st.dialog("전체 프로세스 스킵", icon="⚠️")
 def confirm_whole_skip() -> None:
@@ -541,20 +866,329 @@ def confirm_whole_skip() -> None:
     confirm_col, cancel_col = st.columns([2, 1])
     with confirm_col:
         if st.button("모두 건너뛰기", type="primary", width="stretch"):
-            result = backend.skip_whole_chat(st.session_state.chat_state)
+            _save_survey_page_draft()
+            pages = list(st.session_state.survey_pages)
+            answers = {}
+            skipped_slots = []
+            current_questions = st.session_state.chat_state.get(
+                "current_questions",
+                [],
+            )
+            if pages and current_questions:
+                page = dict(pages[-1])
+                page_slot_ids = [
+                    str(question["slot_id"]) for question in page["questions"]
+                ]
+                current_slot_ids = [
+                    str(question["slot_id"]) for question in current_questions
+                ]
+                if page_slot_ids == current_slot_ids:
+                    skipped_slots = list(page.get("draft_skipped_slots", []))
+                    answers = {
+                        slot_id: answer
+                        for slot_id, answer in page.get("draft_answers", {}).items()
+                        if slot_id not in skipped_slots
+                    }
+                    page["answers"] = answers
+                    page["choices"] = {
+                        slot_id: choice
+                        for slot_id, choice in page.get("draft_choices", {}).items()
+                        if slot_id in answers
+                    }
+                    page["other_answers"] = {
+                        slot_id: answer
+                        for slot_id, answer in page.get(
+                            "draft_other_answers",
+                            {},
+                        ).items()
+                        if slot_id in answers
+                    }
+                    page["skipped_slots"] = skipped_slots
+                    page["draft_answers"] = {}
+                    page["draft_choices"] = {}
+                    page["draft_other_answers"] = {}
+                    page["draft_skipped_slots"] = []
+                    pages[-1] = page
+                    st.session_state.survey_pages = pages
+
+            result = backend.skip_whole_chat(
+                st.session_state.chat_state,
+                answers,
+                skipped_slots,
+            )
             st.session_state.chat_state = result["state"]
             st.session_state.chat_finished = True
             st.session_state.chat_history.append({
                 "role": "system",
                 "content": "전체 프로세스를 스킵했습니다.",
             })
+            st.session_state.confirm_whole_skip_return_to_survey = False
             st.rerun()
     with cancel_col:
         if st.button("취소", width="stretch"):
+            if st.session_state.confirm_whole_skip_return_to_survey:
+                st.session_state.survey_open = True
+            st.session_state.confirm_whole_skip_return_to_survey = False
             st.rerun()
+
 
 if st.session_state.pop("confirm_chat_restart", False):
     confirm_chat_restart()
 
 if st.session_state.pop("confirm_whole_skip", False):
     confirm_whole_skip()
+
+@st.dialog(
+    "AI 맞춤형 상세 진단",
+    width="large",
+    on_dismiss=_close_survey_dialog,
+)
+def show_survey_dialog() -> None:
+    if st.session_state.survey_history_open:
+        pages = st.session_state.survey_pages
+        if not pages:
+            st.info("저장된 답변이 없습니다.")
+            return
+
+        page_index = st.session_state.survey_page_index
+        page = pages[page_index]
+        round_number = page.get("round_number", page_index + 1)
+        st.caption(f"이전 대화 기록 · 질문 페이지 {round_number}")
+        st.divider()
+        for question_number, question in enumerate(page["questions"], start=1):
+            slot_id = str(question["slot_id"])
+            st.markdown(f"**{question_number}. {question['question']}**")
+            st.write(_survey_page_answer_text(page, slot_id))
+            st.divider()
+
+        previous_col, next_col = st.columns(2)
+        with previous_col:
+            if st.button(
+                "이전 페이지",
+                width="stretch",
+                disabled=page_index == 0,
+            ):
+                st.session_state.survey_page_index -= 1
+                st.rerun()
+        with next_col:
+            if st.button(
+                "다음 페이지",
+                width="stretch",
+                disabled=page_index >= len(pages) - 1,
+            ):
+                st.session_state.survey_page_index += 1
+                st.rerun()
+        return
+
+    if st.session_state.chat_state is None:
+        st.pills(
+            "주 업무 내용을 선택해 주세요.",
+            ["개발", "디자인", "문서/PM", "세일즈", "경영지원"],
+            selection_mode="multi",
+            key="survey_work_type_selection",
+            on_change=_remember_work_type_selection,
+        )
+        next_col, close_col = st.columns([2, 1])
+        with next_col:
+            if st.button("다음 단계", type="primary", width="stretch"):
+                work_types = list(st.session_state.survey_work_type_selection)
+                if not work_types:
+                    st.error("주 업무를 하나 이상 선택해 주세요.")
+                else:
+                    _start_llm_operation(
+                        "start_chat",
+                        "첫 질문 묶음을 생성하는 중입니다...",
+                        work_types=work_types,
+                    )
+        with close_col:
+            if st.button("취소", width="stretch"):
+                _close_survey_dialog()
+                st.rerun()
+        return
+
+    if st.session_state.chat_finished:
+        st.success("진단 질문이 모두 완료되었습니다.")
+        if st.button("결과 화면으로 돌아가기", type="primary", width="stretch"):
+            st.session_state.survey_open = False
+            st.rerun()
+        return
+
+    pages = st.session_state.survey_pages
+    page_index = st.session_state.survey_page_index
+    page = pages[page_index]
+    questions = page["questions"]
+    is_previous_page = page_index < len(pages) - 1
+    st.caption(
+        f"{' / '.join(st.session_state.survey_work_type)} 업무 · "
+        f"질문 페이지 {page.get('round_number', page_index + 1)}"
+    )
+    st.divider()
+
+    if is_previous_page:
+        for question_number, question in enumerate(questions, start=1):
+            slot_id = question["slot_id"]
+            st.markdown(f"**{question_number}. {question['question']}**")
+            st.write(_survey_page_answer_text(page, slot_id))
+            st.divider()
+    else:
+        for question_number, question in enumerate(questions, start=1):
+            slot_id = question["slot_id"]
+            answer_key = _survey_answer_key(page_index, slot_id)
+            skip_key = _survey_skip_key(page_index, slot_id)
+            saved_skips = set(page.get("draft_skipped_slots", []))
+            if skip_key not in st.session_state and slot_id in saved_skips:
+                st.session_state[skip_key] = True
+            skipped = st.session_state.get(skip_key, slot_id in saved_skips)
+            st.markdown(f"**{question_number}. {question['question']}**")
+
+            raw_options = question.get("options")
+            options = (
+                [str(option) for option in raw_options]
+                if isinstance(raw_options, list)
+                else []
+            )
+            if options:
+                choices = list(options)
+                if "기타" not in choices:
+                    choices.append("기타")
+                choice_key = _survey_choice_key(page_index, slot_id)
+                saved_choice = page.get("draft_choices", {}).get(slot_id)
+                if choice_key in st.session_state:
+                    choice_index = None
+                else:
+                    choice_index = (
+                        choices.index(saved_choice)
+                        if saved_choice in choices
+                        else None
+                    )
+                choice = st.radio(
+                    "선택지",
+                    choices,
+                    index=choice_index,
+                    key=choice_key,
+                    horizontal=True,
+                    disabled=skipped,
+                    label_visibility="collapsed",
+                )
+                if choice == "기타":
+                    other_key = _survey_other_key(page_index, slot_id)
+                    saved_other = page.get("draft_other_answers", {}).get(
+                        slot_id,
+                        "",
+                    )
+                    if other_key not in st.session_state and saved_other:
+                        st.session_state[other_key] = saved_other
+                    st.text_input(
+                        "기타 내용",
+                        key=other_key,
+                        placeholder="기타 내용을 입력하세요.",
+                        disabled=skipped,
+                        label_visibility="collapsed",
+                    )
+            else:
+                saved_answer = page.get("draft_answers", {}).get(slot_id)
+                if answer_key not in st.session_state and saved_answer is not None:
+                    st.session_state[answer_key] = saved_answer
+                st.text_area(
+                    "답변",
+                    key=answer_key,
+                    placeholder="답변을 입력하거나 이 질문을 스킵하세요.",
+                    disabled=skipped,
+                    label_visibility="collapsed",
+                )
+            st.button(
+                "스킵 취소" if skipped else "이 질문 스킵",
+                key=f"survey_skip_button_{page_index}_{slot_id}",
+                on_click=_toggle_survey_skip,
+                args=(page_index, slot_id),
+            )
+            st.divider()
+
+    previous_col, reset_col, next_col, data_col, skip_col = st.columns(
+        [1.1, 1.15, 1.5, 1.1, 1.2]
+    )
+    with previous_col:
+        if page_index > 0:
+            st.button(
+                "⬅ 이전",
+                width="stretch",
+                on_click=_navigate_to_previous_survey_page,
+            )
+    with reset_col:
+        with st.popover(
+            "이 페이지부터 다시 시작"
+            if is_previous_page
+            else "현재 페이지 초기화",
+            width=480,
+            help="이 페이지부터 또는 전체 진단을 다시 시작합니다.",
+        ):
+            if is_previous_page:
+                round_number = page.get("round_number", page_index + 1)
+                st.warning(
+                    f"{round_number}단계부터 다시 시작하면 이 페이지와 이후의 "
+                    "대화 및 답변이 초기화됩니다. 이전 단계의 답변은 유지됩니다."
+                )
+            else:
+                st.warning(
+                    "현재 페이지부터 다시 시작하면 이 페이지와 이후 답변이 초기화됩니다. "
+                    "이전 페이지의 답변은 유지됩니다."
+                )
+            if st.button(
+                "이 페이지부터 다시 시작",
+                type="primary",
+                width="stretch",
+            ):
+                _rewind_survey_to_page(page_index)
+                st.rerun()
+            if st.button("처음부터 다시 시작", width="stretch"):
+                _restart_chat_from_beginning()
+                st.rerun()
+    with next_col:
+        if is_previous_page:
+            if st.button("다음 페이지 ➔", type="primary", width="stretch"):
+                st.session_state.survey_page_index += 1
+                st.rerun()
+        elif st.button("다음 질문 받기 ➔", type="primary", width="stretch"):
+            _save_survey_page_draft()
+            draft = st.session_state.survey_pages[page_index]
+            skipped_slots = list(draft["draft_skipped_slots"])
+            answers = {
+                slot_id: answer
+                for slot_id, answer in draft["draft_answers"].items()
+                if slot_id not in skipped_slots
+            }
+            unanswered_numbers = [
+                question_number
+                for question_number, question in enumerate(questions, start=1)
+                if str(question["slot_id"]) not in skipped_slots
+                and not answers.get(str(question["slot_id"]), "").strip()
+            ]
+            if unanswered_numbers:
+                st.error(
+                    f"{unanswered_numbers[0]}번 문항에 응답하거나 스킵해 주세요."
+                )
+            else:
+                _start_llm_operation(
+                    "submit_chat_page",
+                    "답변을 반영하고 다음 질문 묶음을 생성하는 중입니다...",
+                    answers=answers,
+                    skipped_slots=skipped_slots,
+                    choices=draft["draft_choices"],
+                    other_answers=draft["draft_other_answers"],
+                )
+    with data_col:
+        if st.button("데이터 다시 보기", width="stretch"):
+            _save_survey_page_draft()
+            st.session_state.survey_open = False
+            st.rerun()
+    with skip_col:
+        if st.button("전체 스킵", width="stretch"):
+            _save_survey_page_draft()
+            st.session_state.survey_open = False
+            st.session_state.confirm_whole_skip_return_to_survey = True
+            st.session_state.confirm_whole_skip = True
+            st.rerun()
+
+
+if st.session_state.survey_open:
+    show_survey_dialog()

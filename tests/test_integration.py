@@ -252,56 +252,56 @@ def test_run_pipeline_from_data_case_2():
             'questions': [
                 {
                     "question": "[MOCK] 현재 이 업무에 몇 명이 함께 참여하나요?",
-                    "slot_id": "[MOCK] C-01",
+                    "slot_id": "C-01",
                     "category": "[MOCK] 팀 규모",
                     "priority": "required",
                     "options": ["1~5명", "6~20명", "21~50명", "51명 이상"],
                 },
                 {
                     "question": "[MOCK] 현재 사용 중인 도구는 무엇인가요?",
-                    "slot_id": "[MOCK] C-02",
+                    "slot_id": "C-02",
                     "category": "[MOCK] 현재 사용 도구",
                     "priority": "required",
                     "options": ["Slack", "Notion", "Jira", "Google Workspace"],
                 },
                 {
                     "question": "[MOCK] 월 예산 범위는 어느 정도인가요?",
-                    "slot_id": "[MOCK] C-03",
+                    "slot_id": "C-03",
                     "category": "[MOCK] 예산 범위",
                     "priority": "required",
                     "options": ["월 10만 원 미만", "월 10~50만 원", "월 50~100만 원", "월 100만 원 이상"],
                 },
                 {
                     "question": "[MOCK] 현재 업무에서 가장 큰 병목은 무엇인가요?",
-                    "slot_id": "[MOCK] C-04",
+                    "slot_id": "C-04",
                     "category": "[MOCK] 핵심 병목",
                     "priority": "required",
                     "options": ["반복 수작업", "도구 간 정보 분산", "승인·보고 지연", "커뮤니케이션 누락"],
                 },
                 {
                     "question": "[MOCK] 이 업무와 연동이 필요한 다른 시스템이나 도구가 있나요?",
-                    "slot_id": "[MOCK] C-05",
+                    "slot_id": "C-05",
                     "category": "[MOCK] 연동 필요 대상",
                     "priority": "conditional",
                     "options": ["사내 메신저", "회계·ERP 시스템", "고객관리(CRM)", "연동 필요 없음"],
                 },
                 {
                     "question": "[MOCK] 이 업무에서 준수해야 하는 보안 또는 규정 요건이 있나요?",
-                    "slot_id": "[MOCK] C-06",
+                    "slot_id": "C-06",
                     "category": "[MOCK] 보안·규정 요건",
                     "priority": "conditional",
                     "options": ["개인정보 보호 요건", "업계 인증(ISMS 등)", "내부 보안 정책만 있음", "특별한 요건 없음"],
                 },
                 {
                     "question": "[MOCK] 이 업무를 수행하는 구성원의 IT 숙련도 수준은 어느 정도인가요?",
-                    "slot_id": "[MOCK] C-07",
+                    "slot_id": "C-07",
                     "category": "[MOCK] 구성원 IT 숙련도",
                     "priority": "optional",
                     "options": ["낮음 (기본 도구만 사용)", "보통 (협업 도구에 익숙)", "높음 (자동화·연동 직접 설정)"],
                 },
                 {
                     "question": "[MOCK] 이 업무가 하루/한 달에 대략 몇 건인가요?",
-                    "slot_id": "[MOCK] C-08",
+                    "slot_id": "C-08",
                     "category": "[MOCK] 업무 빈도·볼륨",
                     "priority": "optional",
                     # options 없음: UI의 주관식 입력 폴백 확인용
@@ -324,5 +324,6 @@ def test_run_pipeline_from_data_case_2():
                     'approval_summary': '[MOCK] 대표 결재용 요약',
                 },
             ],
-        }
+        },
+        'schema': None
     }
