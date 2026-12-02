@@ -24,6 +24,12 @@ _QUESTION_INSTRUCTIONS = """\
 - slot_schema가 제공되면 슬롯 정의, category(슬롯 이름), priority를 따른다.
 - 각 slot_id는 제공된 slot_schema에 실제로 존재하는 값만 사용한다.
 - 정확도나 충족률은 계산하지 않는다. 정확도 계산은 이후 Python 코드가 담당한다.
+- 각 질문에는 사용자가 고를 수 있는 선택지 options를 3~4개 만든다.
+  - 선택지는 서로 겹치지 않게, 짧은 문구로 쓴다.
+  - "기타"나 "직접 입력" 선택지는 넣지 않는다. 시스템이 자동으로 추가한다.
+  - 숫자·금액처럼 범위로 답하는 질문은 구간으로 나눈 선택지를 만든다.
+- question과 options 문구에는 P1~P5, C-01 같은 내부 코드를 쓰지 않는다.
+  프로세스는 slot_schema의 이름(예: 개발, 디자인)으로 표현한다.
 
 출력 형식:
 {
@@ -33,7 +39,8 @@ _QUESTION_INSTRUCTIONS = """\
       "question": "질문 내용",
       "slot_id": "C-01",
       "category": "팀 규모",
-      "priority": "required"
+      "priority": "required",
+      "options": ["1~5명", "6~20명", "21~50명", "51명 이상"]
     }
   ],
   "can_finish_now": false
