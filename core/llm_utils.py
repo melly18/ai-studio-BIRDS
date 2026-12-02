@@ -29,6 +29,9 @@ _JSON_SCHEMAS = (QuestionBatch, CompanyContext, FinalReport)
 
 PromptPurpose = Literal["question", "context", "report"]
 
+# 프롬프트를 system(지시)과 user(데이터)로 나누는 구분자
+USER_DATA_SEPARATOR = "<<<USER_DATA>>>"
+
 
 def _validate_typed_dict_keys(value: Any, schema: Any, path: str) -> None:
     """
@@ -232,15 +235,19 @@ def build_prompt_template(
         "context": _CONTEXT_INSTRUCTIONS,
         "report": _REPORT_INSTRUCTIONS,
     }[purpose]
+    # USER_DATA_SEPARATOR 앞은 system(지시), 뒤는 user(데이터)로 전송된다.
     return (
         f"PROMPT_PURPOSE={purpose}\n\n"
         f"{_COMMON_INSTRUCTIONS}\n"
-        f"{state_note}\n"
+        f"{instructions}\n"
+        f"{USER_DATA_SEPARATOR}\n"
+        f"{state_note}"
+        "<데이터>\n"
         "CURRENT_STATE (정리된 상태 JSON):\n"
         f"{serialized_state}\n\n"
         "CURRENT_EXTRA_DATA (Python 계산 요약 JSON):\n"
-        f"{serialized_extra_data}\n\n"
-        f"{instructions}"
+        f"{serialized_extra_data}\n"
+        "</데이터>"
     )
 
 load_dotenv()
@@ -378,6 +385,38 @@ def log_usage(response):
         f"cache_write={cache_write}, cache_read={cache_read}"
     )
 
+def _split_system_and_user(
+    prompt: str, slot_schema: str | None
+) -> tuple[list[dict[str, Any]], str]:
+    """프롬프트를 system 블록 목록과 user 텍스트로 나눈다.
+
+    USER_DATA_SEPARATOR 앞의 지시문은 system으로, 뒤의 데이터는 user로 보낸다.
+    slot_schema는 모든 목적에서 같으므로 system 맨 앞에 두고 캐시한다.
+    구분자가 없으면 기존처럼 프롬프트 전체를 user로 보낸다.
+
+    Args:
+        prompt: build_prompt_template이 만든 프롬프트 문자열.
+        slot_schema: 캐시할 슬롯 스키마 JSON 문자열. 없으면 캐시 블록을 생략한다.
+
+    Returns:
+        (system 블록 목록, user 텍스트) 튜플.
+    """
+    system_blocks: list[dict[str, Any]] = []
+    if slot_schema:
+        # [블록 1] 캐시할 고정 JSON 데이터 (목적과 무관하게 같도록 맨 앞에 배치)
+        system_blocks.append({
+            "type": "text",
+            "text": f"SLOT_SCHEMA (슬롯 정의 JSON):\n{slot_schema}",
+            "cache_control": {"type": "ephemeral"},
+        })
+    instructions, separator, user_text = prompt.partition(USER_DATA_SEPARATOR)
+    if not separator:
+        return system_blocks, prompt
+    # [블록 2] 목적별 지시문 (cache_control 없음)
+    system_blocks.append({"type": "text", "text": instructions.strip()})
+    return system_blocks, user_text.strip()
+
+
 def call_llm_request(prompt: str, slot_schema: str) -> str:
     """
     요청된 프롬프트를 LLM에 전달하고 응답을 반환한다. 현재는 모의 응답을 반환하도록 설정되어 있다.
@@ -398,25 +437,13 @@ def call_llm_request(prompt: str, slot_schema: str) -> str:
         timeout=anthropic.Timeout(60.0, connect=5.0),  # 응답 60초, 연결 5초 (기본 10분 대기 방지)
         max_retries=0,  # 재시도는 backend._call_with_retry 한 곳에서만 관리
     )
+    system_blocks, user_text = _split_system_and_user(prompt, slot_schema)
     response = client.messages.create(
     model=LLM_MODEL,
     max_tokens=10000,
     thinking={"type": "disabled"},
-    messages=[
-    {"role": "user", "content": [
-                # [블록 1] 캐시할 고정 JSON 데이터 (반드시 앞에 배치)
-                {
-                    "type": "text",
-                    "text": f"<데이터>\n{slot_schema}\n</데이터>",
-                    "cache_control": {"type": "ephemeral"}
-                },
-                # [블록 2] 매번 바뀌는 프롬프트 (cache_control 없음)
-                {
-                    "type": "text",
-                    "text": prompt
-                }
-            ]}
-    ],
+    system=system_blocks or anthropic.NOT_GIVEN,
+    messages=[{"role": "user", "content": user_text}],
     )
     log_usage(response)
     text_parts = [block.text for block in response.content if block.type == "text"]
