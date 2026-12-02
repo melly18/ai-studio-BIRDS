@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import json
 import re
 from datetime import datetime
@@ -416,3 +417,18 @@ def clean_billing_csv(df: pd.DataFrame, catalog: dict[str, Any]) -> tuple[pd.Dat
         ]
     ].copy()
     return result, warnings
+
+def load_static_json(file_path: str) -> str:
+    if not isinstance(file_path, str):
+        raise TypeError("파일 경로는 문자열(str)이어야 합니다.")
+
+    if not os.path.exists(file_path):
+        raise FileNotFoundError(f"필수 데이터 파일('{file_path}')을 찾을 수 없습니다.")
+
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"'{file_path}'의 JSON 형식이 올바르지 않습니다.") from e
+
+    return json.dumps(data, ensure_ascii=False)

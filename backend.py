@@ -23,6 +23,7 @@ import core.llm_utils as llm
 ROOT_DIR = Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
 DEFAULT_CATALOG_PATH = str(DATA_DIR / "saas_catalog_30_sample.json")
+DEFAULT_SCHEMA_PATH = str(DATA_DIR / "slot_schema.json")
 
 # 정제 스키마(data_processing.CLEAN_OUTPUT_COLUMNS) 기준 컬럼명
 COST_COL = "monthly_cost_krw"
@@ -651,9 +652,10 @@ def get_token_usage() -> dict[str, Any]:
 
 def _call_with_retry(prompt: str, max_retries: int = 2) -> str:
     """레이트 리밋·타임아웃에 대해 지수 백오프로 최대 한 번 재시도한다."""
+    slot_schema = dp.load_static_json(DEFAULT_SCHEMA_PATH)
     for attempt in range(max_retries):
         try:
-            return llm.call_llm_request(prompt)
+            return llm.call_llm_request(prompt, slot_schema)
         except (anthropic.RateLimitError, anthropic.APITimeoutError):
             if attempt == max_retries - 1:
                 raise

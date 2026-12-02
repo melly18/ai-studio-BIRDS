@@ -16,6 +16,7 @@ from core.data_processing import (
     clean_billing_csv,
     load_billing_csv,
     load_saas_catalog,
+    load_static_json,
     mask_pii_data,
 )
 from core.llm_utils import (
@@ -38,6 +39,7 @@ DATA_DIR = ROOT_DIR / "data"
 # 기본 샘플 데이터 경로 상수
 DEFAULT_BILLING_CSV_PATH: str = DATA_DIR / "payment_history_raw_100_sample.csv"
 DEFAULT_CATALOG_JSON_PATH: str = DATA_DIR / "saas_catalog_30_sample.json"
+DEFAULT_SCHEMA_JSON_PATH: str = DATA_DIR / "slot_schema.json"
 
 
 def adapt_duplicate_pairs_for_json(
@@ -115,6 +117,7 @@ def summarize_analysis_for_llm(
 def run_pipeline_from_data(
     raw_df: pd.DataFrame,
     catalog: dict[str, Any],
+    schema: str,
     initial_state: ConversationState | None = None,
 ) -> dict[str, Any]:
     """메모리에 로드된 DataFrame과 카탈로그 dict를 받아 파이프라인 전체를 관통 실행한다.
@@ -208,18 +211,21 @@ def run_pipeline_from_data(
         "summary": analysis_summary,
         "llm_questions": question_batch,
         "llm_report": final_report,
+        "schema": schema,
     }
 
 
 def run_pipeline(
     billing_csv_path: str = DEFAULT_BILLING_CSV_PATH,
     catalog_json_path: str = DEFAULT_CATALOG_JSON_PATH,
+    schema_json_path: str = DEFAULT_SCHEMA_JSON_PATH,
 ) -> dict[str, Any]:
     """파일 경로로부터 CSV와 카탈로그 JSON을 로드하여 전체 백엔드 파이프라인을 실행한다.
 
     Args:
         billing_csv_path (str): 결제 내역 CSV 파일 경로.
         catalog_json_path (str): SaaS 카탈로그 JSON 파일 경로.
+        schema_json_path (str): 슬롯 스키마 JSON 파일 경로.
 
     Returns:
         dict[str, Any]: 파이프라인 전체 실행 결과 dict.
@@ -230,7 +236,8 @@ def run_pipeline(
     """
     raw_df = load_billing_csv(billing_csv_path)
     catalog = load_saas_catalog(catalog_json_path)
-    return run_pipeline_from_data(raw_df=raw_df, catalog=catalog)
+    schema = load_static_json(schema_json_path)
+    return run_pipeline_from_data(raw_df=raw_df, catalog=catalog, schema=schema)
 
 
 def make_fixture() -> tuple[pd.DataFrame, dict[str, Any]]:
