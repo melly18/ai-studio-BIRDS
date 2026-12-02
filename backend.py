@@ -151,6 +151,39 @@ def _to_json_safe(value: Any) -> Any:
     return value
 
 
+def _build_billing_summary(clean_df: pd.DataFrame) -> dict[str, Any]:
+    """LLM 전송용 초압축 비용 요약(총 월 비용, 부서별 총액·서비스 목록)을 만든다.
+
+    부서·서비스명·월 비용 컬럼만 집계하므로 card_holder_pii 등 PII는 포함되지 않는다.
+
+    Args:
+        clean_df: 정제·마스킹된 결제 내역 DataFrame.
+
+    Returns:
+        {"total_monthly_krw": int, "by_department": {부서: {"total_krw": int,
+        "services": [서비스명, ...]}}} 형태의 dict. 필요한 컬럼이 없거나
+        데이터가 비어 있으면 빈 dict.
+    """
+    required_cols = {"department", "service_name", COST_COL}
+    if clean_df is None or clean_df.empty or not required_cols.issubset(clean_df.columns):
+        return {}
+
+    df = clean_df[["department", "service_name", COST_COL]].dropna(
+        subset=["department", "service_name"]
+    )
+    costs = pd.to_numeric(df[COST_COL], errors="coerce").fillna(0)
+    by_department: dict[str, dict[str, Any]] = {}
+    for department, group in df.assign(**{COST_COL: costs}).groupby("department"):
+        by_department[str(department)] = {
+            "total_krw": int(round(group[COST_COL].sum())),
+            "services": sorted(group["service_name"].astype(str).unique().tolist()),
+        }
+    return {
+        "total_monthly_krw": int(round(costs.sum())),
+        "by_department": by_department,
+    }
+
+
 def run_audit_from_df(
     raw_df: pd.DataFrame,
     catalog_path: str = DEFAULT_CATALOG_PATH,
@@ -199,6 +232,7 @@ def run_audit_from_df(
         "warning_count": len(clean_warnings),
         "seat_leakage": seat_leakage,
         "duplicate_tags": duplicate_tags,
+        "billing_summary": _build_billing_summary(masked_df),
         "llm_questions": {
             "round_number": 1,
             "questions": [],
@@ -428,6 +462,7 @@ def initialize_chat(
     audit_context = _to_json_safe({
         "seat_leakage": audit_result.get("seat_leakage", []),
         "duplicate_tags": audit_result.get("duplicate_tags", []),
+        "billing_summary": audit_result.get("billing_summary", {}),
     })
     return {
         "state": state,
@@ -759,20 +794,22 @@ def _strip_pii(value: Any) -> Any:
 def get_llm_summary_preview(audit_context: dict[str, Any] | None) -> dict[str, Any]:
     """LLM에 실제로 전송되는 분석 요약(extra_data)을 그대로 반환한다.
 
-    원본 CSV 행은 포함하지 않고 Pandas 집계 결과(유휴 좌석 누수, 중복 기능 태그)만
-    담으며, card_holder_pii 등 PII 키는 제거한다. generate_final_report도 이 함수의
+    원본 CSV 행은 포함하지 않고 Pandas 집계 결과(유휴 좌석 누수, 중복 기능 태그,
+    부서별 비용 요약)만 담으며, card_holder_pii 등 PII 키는 제거한다. generate_final_report도 이 함수의
     결과를 그대로 전송하므로 화면에 보이는 내용과 실제 전송 내용이 항상 같다.
 
     Args:
         audit_context: run_audit_from_df 결과 또는 initialize_chat의 audit_context.
 
     Returns:
-        {"seat_leakage": [...], "duplicate_tags": [...]} 형태의 JSON 직렬화 가능한 dict.
+        {"seat_leakage": [...], "duplicate_tags": [...], "billing_summary": {...}}
+        형태의 JSON 직렬화 가능한 dict.
     """
     context = audit_context or {}
     summary = {
         "seat_leakage": context.get("seat_leakage", []),
         "duplicate_tags": context.get("duplicate_tags", []),
+        "billing_summary": context.get("billing_summary", {}),
     }
     return _strip_pii(_to_json_safe(summary))
 

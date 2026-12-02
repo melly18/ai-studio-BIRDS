@@ -82,6 +82,7 @@ def test_summary_preview_handles_missing_context():
     assert backend.get_llm_summary_preview(None) == {
         "seat_leakage": [],
         "duplicate_tags": [],
+        "billing_summary": {},
     }
 
 
@@ -175,3 +176,49 @@ def test_token_usage_accumulates(monkeypatch):
     assert usage["output_tokens"] == 70
     assert usage["total_tokens"] == 470
     assert usage["last"]["input_tokens"] == 300
+
+
+# billing_summary: 부서별 비용 초압축 요약
+def _billing_df():
+    import pandas as pd
+    return pd.DataFrame({
+        "service_name": ["Slack", "Jira", "Slack", "Notion"],
+        "department": ["개발", "개발", "개발", "마케팅"],
+        "monthly_cost_krw": [100000, 200000, 50000, 80000],
+        "card_holder_pii": ["홍길동 / hong@birds.kr", "", "", ""],
+    })
+
+
+def test_billing_summary_aggregates_by_department():
+    """정상: 총 월 비용과 부서별 총액·서비스 목록(중복 제거·정렬)을 만든다."""
+    assert backend._build_billing_summary(_billing_df()) == {
+        "total_monthly_krw": 430000,
+        "by_department": {
+            "개발": {"total_krw": 350000, "services": ["Jira", "Slack"]},
+            "마케팅": {"total_krw": 80000, "services": ["Notion"]},
+        },
+    }
+
+
+def test_billing_summary_excludes_pii():
+    """보안: 결과에 card_holder_pii 값이 들어가지 않는다."""
+    summary = str(backend._build_billing_summary(_billing_df()))
+    assert "홍길동" not in summary
+    assert "hong@birds.kr" not in summary
+
+
+def test_billing_summary_missing_columns_returns_empty():
+    """경계: 필요한 컬럼이 없거나 데이터가 비어 있으면 빈 dict를 반환한다."""
+    assert backend._build_billing_summary(_billing_df().drop(columns=["department"])) == {}
+    assert backend._build_billing_summary(_billing_df().iloc[0:0]) == {}
+
+
+def test_initialize_chat_passes_billing_summary():
+    """정상: initialize_chat의 audit_context와 전송 요약에 billing_summary가 포함된다."""
+    summary = backend._build_billing_summary(_billing_df())
+    audit_result = {"seat_leakage": [], "duplicate_tags": [], "billing_summary": summary}
+    work_type = next(iter(backend.WORK_TYPE_PROCESS_CODES))
+    chat = backend.initialize_chat(audit_result, "test-session", [work_type])
+
+    assert chat["audit_context"]["billing_summary"] == summary
+    assert backend.get_llm_summary_preview(chat["audit_context"])["billing_summary"] == summary
