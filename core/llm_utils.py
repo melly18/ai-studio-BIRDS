@@ -5,7 +5,19 @@ from turtle import st
 from dotenv import load_dotenv
 from datetime import datetime
 import anthropic
-from typing import Any, Literal, TypedDict, TypeVar, cast, get_args, get_origin, get_type_hints, is_typeddict
+from typing import (
+    Any,
+    Literal,
+    NotRequired,
+    Required,
+    TypedDict,
+    TypeVar,
+    cast,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
 
 from core.template import(
     _PURPOSES,
@@ -61,7 +73,7 @@ def _validate_typed_dict_keys(value: Any, schema: Any, path: str) -> None:
                 f"{path} contains unsupported keys: {sorted(extra_keys)!r}"
             )
 
-        annotations = get_type_hints(schema)
+        annotations = get_type_hints(schema, include_extras=True)
         # 재귀적으로 각 키의 값에 대해 타입 검증 수행
         for key, annotation in annotations.items():
             if key in value:
@@ -70,7 +82,9 @@ def _validate_typed_dict_keys(value: Any, schema: Any, path: str) -> None:
 
     origin = get_origin(schema)
     args = get_args(schema)
-    if origin is Literal:
+    if origin in (NotRequired, Required) and args:
+        _validate_typed_dict_keys(value, args[0], path)
+    elif origin is Literal:
         # 허용된 Literal 값 중 하나인지 확인
         if not any(
             type(value) is type(expected) and value == expected

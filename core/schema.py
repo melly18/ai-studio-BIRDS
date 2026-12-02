@@ -1,4 +1,4 @@
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 class SlotValue(TypedDict):
     value: Any
@@ -12,12 +12,13 @@ class QuestionItem(TypedDict):
     slot_id: str
     category: str
     priority: Literal["required", "conditional", "optional"]
+    options: NotRequired[list[str]]
 
 
 class QuestionBatch(TypedDict):
     round_number: int
     questions: list[QuestionItem]
-    can_finish_now: bool
+    can_finish_now: NotRequired[bool]
 
 
 class ConversationState(TypedDict, total=False):
