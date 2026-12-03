@@ -57,6 +57,7 @@ for _key, _default in {
     "survey_page_index": 0,
     "survey_history_open": False,
     "confirm_whole_skip_return_to_survey": False,
+    "confirm_restart_return_to_survey": False,
     "chat_restart_page_index": None,
     "chat_restart_return_to_survey": False,
 }.items():
@@ -286,14 +287,6 @@ def _cancel_chat_restart() -> None:
     )
     st.session_state.chat_restart_page_index = None
     st.session_state.chat_restart_return_to_survey = False
-
-
-def _request_chat_restart(page_index: int) -> None:
-    _save_survey_page_draft()
-    st.session_state.chat_restart_page_index = page_index
-    st.session_state.chat_restart_return_to_survey = True
-    st.session_state.survey_open = False
-    st.session_state.confirm_chat_restart = True
 
 
 def _restart_chat_from_beginning() -> None:
@@ -737,7 +730,7 @@ with llm_tab:
         if state.get("end_reason") == "skipped":
             st.success("전체 프로세스를 스킵했습니다.")
         elif state.get("end_reason") == "no_questions":
-            st.success("추가 질문이 없어 진단을 마쳤습니다. 분석 결과를 확인해 주세요.")
+            st.success("진단에 필요한 답변이 모두 입력되었습니다. 맞춤형 분석 결과를 확인해 주세요.")
         else:
             st.success("모든 질문에 답변하거나 스킵했습니다. 분석 결과를 확인할 수 있습니다.")
 
@@ -808,7 +801,7 @@ with llm_tab:
             st.session_state.confirm_chat_restart = True
     else:
         st.info(
-            f"{' / '.join(st.session_state.survey_work_type)} 업무의 상세 질문에 답변 중입니다. "
+            f"{st.session_state.survey_page_index + 1}단계 질문에 답변 중입니다. "
             "질문을 이어가거나 이전 답변을 확인할 수 있습니다."
         )
         if st.button("설문 이어서 하기", type="primary"):
@@ -823,6 +816,7 @@ with llm_tab:
             if st.button("진단 기록 초기화", width="stretch"):
                 st.session_state.chat_restart_page_index = None
                 st.session_state.chat_restart_return_to_survey = False
+                st.session_state.confirm_restart_return_to_survey = False
                 st.session_state.confirm_chat_restart = True
 
 @st.dialog(
@@ -831,31 +825,21 @@ with llm_tab:
     on_dismiss=_cancel_chat_restart,
 )
 def confirm_chat_restart() -> None:
-    target_index = st.session_state.chat_restart_page_index
-    if target_index is None:
-        st.warning("이전 대화와 모든 답변을 지우고 진단을 처음부터 시작합니다.")
-    else:
-        round_number = st.session_state.survey_pages[target_index].get(
-            "round_number",
-            target_index + 1,
-        )
-        st.warning(
-            f"{round_number}단계부터 다시 시작하면 이 페이지와 이후의 "
-            "대화 및 답변이 초기화됩니다."
-        )
-
-    if st.button("완전히 처음부터 시작", type="primary", width="stretch"):
-        _restart_chat_from_beginning()
-        st.rerun()
-
-    if target_index is not None:
-        if st.button("이 페이지부터 다시 시작", width="stretch"):
-            _rewind_survey_to_page(target_index)
+    st.markdown("### 분석 기록을 모두 초기화하시겠습니까?")
+    st.warning("이전 대화와 모든 답변을 지우고 진단을 처음부터 시작합니다.")
+    confirm_col, cancel_col = st.columns([2, 1])
+    with confirm_col:
+        if st.button("완전히 처음부터 시작", type="primary", width="stretch"):
+            _restart_chat_from_beginning()
+            st.session_state.confirm_restart_return_to_survey = False
             st.rerun()
-
-    if st.button("취소", width="stretch"):
-        _cancel_chat_restart()
-        st.rerun()
+    with cancel_col:
+        if st.button("취소", width="stretch"):
+            _cancel_chat_restart()
+            if st.session_state.confirm_restart_return_to_survey:
+                st.session_state.survey_open = True
+            st.session_state.confirm_restart_return_to_survey = False
+            st.rerun()
 
 
 @st.dialog("전체 프로세스 스킵", icon="⚠️")
@@ -981,12 +965,15 @@ def show_survey_dialog() -> None:
         return
 
     if st.session_state.chat_state is None:
+        st.info("선택한 주요 업무에 따라 AI 어시스턴트가 분석을 위한 질문을 제시합니다.\n\n질문에 답변하거나 스킵하면서 상세 진단을 진행할 수 있습니다.")
+        st.markdown("### 해당하는 주요 업무 내용을 하나 이상 선택해 주세요.")
         st.pills(
             "주 업무 내용을 선택해 주세요.",
             ["개발", "디자인", "문서/PM", "세일즈", "경영지원"],
             selection_mode="multi",
             key="survey_work_type_selection",
             on_change=_remember_work_type_selection,
+            label_visibility="collapsed",
         )
         next_col, close_col = st.columns([2, 1])
         with next_col:
@@ -1081,7 +1068,7 @@ def show_survey_dialog() -> None:
                     st.text_input(
                         "기타 내용",
                         key=other_key,
-                        placeholder="기타 내용을 입력하세요.",
+                        placeholder="직접 입력해 주세요.",
                         disabled=skipped,
                         label_visibility="collapsed",
                     )
@@ -1120,18 +1107,17 @@ def show_survey_dialog() -> None:
             if is_previous_page
             else "현재 페이지 초기화",
             width=480,
-            help="이 페이지부터 또는 전체 진단을 다시 시작합니다.",
         ):
             if is_previous_page:
                 round_number = page.get("round_number", page_index + 1)
                 st.warning(
-                    f"{round_number}단계부터 다시 시작하면 이 페이지와 이후의 "
-                    "대화 및 답변이 초기화됩니다. 이전 단계의 답변은 유지됩니다."
+                    f"{round_number}단계부터 다시 시작하면 이 페이지와 그 이후에 진행된 "
+                    "모든 대화 및 답변이 초기화됩니다. 이전 단계까지 작성한 내용은 안전하게 유지됩니다."
                 )
             else:
                 st.warning(
-                    "현재 페이지부터 다시 시작하면 이 페이지와 이후 답변이 초기화됩니다. "
-                    "이전 페이지의 답변은 유지됩니다."
+                    "현재 페이지부터 다시 시작하면 지금 보고 계신 페이지의 답변만 지워집니다. "
+                    "이전 단계의 답변은 안전하게 유지됩니다."
                 )
             if st.button(
                 "이 페이지부터 다시 시작",
@@ -1141,7 +1127,10 @@ def show_survey_dialog() -> None:
                 _rewind_survey_to_page(page_index)
                 st.rerun()
             if st.button("처음부터 다시 시작", width="stretch"):
-                _restart_chat_from_beginning()
+                _save_survey_page_draft()
+                st.session_state.survey_open = False
+                st.session_state.confirm_restart_return_to_survey = True
+                st.session_state.confirm_chat_restart = True
                 st.rerun()
     with next_col:
         if is_previous_page:
