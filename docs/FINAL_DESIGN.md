@@ -1,9 +1,9 @@
 # 🦅 BIRDS 최종 상세 설계 문서 (Final Detailed Design Document)
 
 - **프로젝트명**: BIRDS — 스타트업 업무 프로세스 기반 SaaS 정밀 감사 및 추천 AI 솔루션
-- **작성 기준**: 14주차 대면 설계 리뷰(Sign-off) 초안 (13주차 실제 Claude API 연동 배포본 기준)
+- **작성 기준**: 14주차 최종 상세 설계 문서 v2.0 (13주차 실제 Claude API 연동 배포본 + 14주차 팝업 객관식 설문·Prompt Caching·`billing_summary` 반영 기준)
 - **배포 URL**: https://birds-stackfit.streamlit.app/
-- **문서 상태**: Draft (14주차 2차시 Sign-off 후 보완 사항 반영 예정)
+- **문서 상태**: Final (v2.0, 12/03 대면 설계 리뷰 피드백 및 12/07 코드 실행 검증 반영 완료)
 
 ---
 
@@ -14,58 +14,59 @@
 > **"부서별 법인카드 SaaS 구독의 유휴 좌석 누수와 기능 중복 결제를 파악하지 못하는 5~50인 중소 스타트업 경영지원·운영 담당자가, 결제 내역 CSV 업로드와 업무 맥락 기반 AI 역질문 한 번으로 월간 낭비 비용을 즉시 식별하고 카탈로그 기반의 현실적인 도구 최적화·절감 근거를 확보하게 한다."**
 
 - **기존 ERP 대비 포지셔닝**: 세금계산서·전표 등 사후 재무 기록(System of Record)에 머무는 기존 ERP와 달리, 실제 업무 프로세스(P1~P5)와 결제 데이터를 결합해 **SaaS 운영 사각지대의 비용 누수를 탐지·최적화(System of Intelligence)**하는 데 집중한다.
+- **기대 이득**: 전담 IT·구매 인력이 없는 스타트업도 복잡한 카드사·ERP 연동 없이 CSV 한 장으로 ① 미사용 유휴 좌석·중복 구독 비용을 정량 파악하고 ② 업무 맥락에 맞는 3종 최적화 시나리오와 결재용 근거를 즉시 확보할 수 있다.
 
 ---
 
 ### 1-2. 7주차 설계 문서(V1) 대비 주요 변경 이력
 
-한 학기 동안의 8주차 서면 피드백, 12주차 교차 테스트 피드백, 13주차 실제 Claude API 통합 검증을 거치며 설계를 현실화한 변경 이력은 다음과 같다.
+한 학기 동안의 **8주차 서면 피드백**, **12주차 교차 테스트 피드백**, **13주차 실제 Claude API 통합 검증**, **14주차 대면 설계 리뷰(12/03)**를 거치며 설계를 현실화한 변경 이력은 다음과 같다.
 
 | 구분 | 7주차 설계(V1) | 14주차 최종 설계(V2) | 변경 근거 (피드백 · 리스크 · 검증 결과) |
 | :--- | :--- | :--- | :--- |
-| **데이터 수집 방식** | 법인카드사·ERP·개별 SaaS 실시간 연동 구상 포함 | **결제 내역 CSV 업로드** 방식으로 고정 (UTF-8/CP949 자동 복구, 템플릿 제공) | OAuth·보안 심사·법적 리스크가 크고 15주차 내 검증 불가. CSV 업로드 + 필수 열 9종/0행 방어로 통합 리스크 차단 |
-| **LLM 연동 및 장애 방어** | 모의(Mock) 응답 기반 설계, 정상 경로 위주 | **실제 Claude API(`USE_MOCK=false`)** 연동 + 연결 5초/응답 60초 타임아웃·지수 백오프 재시도(최대 2회)·`다시 시도` UX | 13주차 실테스트에서 SDK 기본 10분 대기 및 네트워크 단절 멈춤 현상 발견 → 예외별 사용자 안내 및 재시도 일원화 반영 |
-| **LLM 입력 데이터 및 보안** | 원시 데이터 기반 분석 가능성 열어둠 | Python 집계 요약(`seat_leakage`, `duplicate_tags`, 초압축 `billing_summary`)만 전송 + **`card_holder_pii` 완전 제거** 및 UI 미리보기 제공 | 토큰 비용 폭증 방지, PII 외부 전송 원천 차단, LLM 수치 계산 환각 방지(계산은 Python 전담) |
-| **업무 맥락 수집 UX** | 1문 1답 텍스트 대화형 챗봇 | **1라운드 P1~P5 고정 객관식(0토큰) + 팝업(`@st.dialog`) 객관식/기타 배치 설문** | 13주차 실제 연동 시 내부 용어(`P1~P5`) 노출 및 다회차 호출에 따른 토큰 소모·사용자 피로도 확인 → 정형 선택은 0토큰 UI로 압축 |
-| **최종 추천 리포트** | LLM이 도구 추천 및 비용·적합도 생성 | **30개 국내 스타트업 SaaS 카탈로그 JSON + Python 비용·절감액 계산** 후 LLM은 근거·장단점 서술만 담당 (미산출 항목은 보류/`"정보 없음"` 처리) | 13주차 실제 호출에서 `candidate_tools`·`pricing_simulation` 부재 시 환각 대신 보류하는 안전 동작 확인 → 15주차에 카탈로그·계산 로직 연결로 완주 |
+| **데이터 수집 방식** | 법인카드사·ERP·개별 SaaS 실시간 연동 구상 포함 | **결제 내역 CSV 업로드** 방식으로 고정 (UTF-8/CP949 자동 복구, 필수 열 9종 안내 및 템플릿 제공) | **[8주차 서면 피드백 · 12주차 교차 테스트]** OAuth·보안 심사·법적 리스크가 크고 학기 내 검증 불가. CSV 업로드 + CP949 경고·파일 교체 시 필터 리셋·필수 열/0행/10만 행(`app.py`) 방어로 통합 리스크 차단 |
+| **LLM 연동 및 장애 방어** | 모의(Mock) 응답 기반 설계, 정상 경로 위주 | **실제 Claude API(`USE_MOCK=false`)** 연동 + 연결 5초/응답 60초 타임아웃(SDK `max_retries=0`)·`_call_with_retry()` 최초 1회 + 1초 대기 후 **1회 재시도(`max_retries=2`)**·파싱 실패 1회 재요청·`다시 시도` UX | **[13주차 통합 검증]** SDK 기본 10분 대기 및 네트워크 단절 시 멈춤 현상 발견 → 타임아웃 단축, 재시도 단일 계층 일원화, 예외별 사용자 안내(Traceback 비노출) 반영 |
+| **LLM 입력 데이터 및 보안** | 원시 데이터 기반 분석 가능성 열어둠 | Python 집계 요약(`seat_leakage`, `duplicate_tags`, 초압축 `billing_summary`)만 전송 + **`card_holder_pii` 완전 제거(`_strip_pii`)** + `<<<USER_DATA>>>` 기반 `system`/`user` 분리 및 UI 미리보기 제공 | **[13주차 보안 감사 · 14주차 고도화]** 토큰 비용 폭증 방지, PII 외부 전송 원천 차단(미리보기=실전송 100% 일치), LLM 수치 계산 환각 방지(계산은 Python 전담) |
+| **업무 맥락 수집 UX** | 1문 1답 자유 텍스트 대화형 챗봇 | **1라운드 P1~P5 고정 객관식(0토큰) + 팝업(`@st.dialog`) 객관식/기타 배치 설문** + `slot_schema.json` Prompt Caching(`ephemeral`) 적용 | **[13주차 실테스트 · 14주차 구현 완료]** 다회차 텍스트 대화의 토큰 소모·사용자 피로도와 내부 코드(`P1~P5`, `C-01`) 노출 문제 해결 → 0토큰 1라운드 + 객관식 배치·캐싱(2회차 이후 약 6,790~6,803토큰 캐시 재사용)으로 압축 |
+| **최종 추천 리포트** | LLM이 도구 추천 및 비용·적합도 생성, 상단 서술형 문단 | **30개 국내 스타트업 SaaS 카탈로그 JSON + Python 비용·절감액 계산(`simulate_cost_optimization`)** 후 LLM은 근거·장단점 서술만 담당(미산출 항목은 `"정보 없음"` 처리), **상단 요약 개조식 불릿화** | **[13주차 실테스트 · 14주차 12/03 대면 리뷰]** 13주차 실제 호출에서 `candidate_tools`·`pricing_simulation` 부재 시 환각 대신 보류하는 안전 동작 확인 → 15주차에 카탈로그 가격 시뮬레이션 연결 및 교수님 피드백(리포트 상단 개조식 + 물결표 `~` 취소선 이스케이프 1줄 패치) 반영 |
 
 ---
 
 ### 1-3. 최종 스코프 락 선언문 (Scope Lock)
 
-BIRDS 팀은 13주차 통합 배포 검증 결과를 바탕으로, 남은 2주(15주차 구현·검증, 16주차 라이브 시연) 안에 완성 및 `pytest`·E2E 검증이 가능한 범위를 아래와 같이 확정하며, **본 선언 이후 신규 기능을 추가하지 않는다.**
+BIRDS 팀은 13주차 실제 API 배포와 14주차 대면 설계 리뷰 결과를 바탕으로, 남은 2주(15주차 구현·검증, 16주차 라이브 시연) 안에 완성 및 `pytest`·E2E 검증이 가능한 범위를 아래와 같이 확정하며, **본 선언 이후 신규 기능을 추가하지 않는다.**
 
 #### 1) MoSCoW 우선순위 분류표
 
 | 범주 | 기능명 | 현재 상태 | 15주차 처리 및 판단 근거 (데모 가치 · 통합 리스크 · 검증 비용) |
 | :---: | :--- | :---: | :--- |
-| **Must 1** | **결제 CSV 정량 감사 대시보드**<br>(업로드·인코딩 복구·부서명 정규화·PII 마스킹·유휴 좌석/중복 집계·필터링 차트·오입력 방어) | 13주차 완료 | **[데모 가치]** 16주차 시연의 출발점이자 비용 누수를 수치로 증명하는 핵심.<br>**[리스크/검증]** 기존 `pytest` 67건 통과 상태 유지 및 엣지 케이스 회귀 검증. |
-| **Must 2** | **업무 맥락 기반 Claude API 역질문 & 실패 방어 UX**<br>(`USE_MOCK=false`, 1라운드 P1~P5 고정 객관식 + 팝업 객관식 설문, `slot_schema` 캐싱, 타임아웃·재시도·PII 전송 미리보기) | 13주차 완료<br>(UX·캐싱 고도화) | **[데모 가치]** 단순 표를 넘어 업무 맥락을 수집하고 장애 시 앱이 죽지 않는 방어 성숙도를 시연.<br>**[리스크/검증]** 기존 `QuestionBatch` 스키마에 `options`만 확장, Mock 응답 기반 파싱·재시도 단위 테스트 가능. |
-| **Must 3** | **카탈로그 기반 SaaS 추천 후보 세트 & 절감액 시뮬레이션 리포트**<br>(국내 스타트업 30개 SaaS 카탈로그 JSON + Python 비용·절감액 계산 → LLM 추천 카드 렌더링) | 13주차 보류<br>→ **15주차 완성** | **[데모 가치]** 13주차에 보류되던 최종 리포트를 완성해 6단계 E2E 파이프라인을 완주.<br>**[리스크/검증]** 기존 JSON 로더 + Python 집계 구조 확장이라 신규 기술 도입이 없으며, 계산 로직 단위 테스트 명세 가능. |
-| **Should** | **`st.data_editor` 기반 부서별 도구·Must-Keep·숙련도 체크표** 및 계약 주의사항(`contract_warnings`) 안내 | 아이디어 / 부분 구현 | Must 3개 검증 완료 후 여유 시간에만 착수. 없어도 시연 핵심 흐름(누수 진단 → 추천·절감액)에 지장 없음. |
-| **Should** | **통합 테스트 Mock/Real 분리 정비** (`test_integration.py`의 `USE_MOCK=false` 시 실패 1건 정리) | 13주차 인지 | Must 완료 후 테스트 안정성 보강 차원에서 정리. |
+| **Must 1** | **결제 CSV 정량 감사 대시보드**<br>(업로드·UTF-8/CP949 복구·부서명 정규화·PII 마스킹·유휴 좌석/중복 집계·필터링 차트·오입력 방어) | 13~14주차 완료 | **[데모 가치]** 16주차 시연의 출발점이자 비용 누수를 수치로 증명하는 핵심.<br>**[리스크/검증]** 현재 `pytest` **101 passed, 1 skipped**(수집 102건) 통과 상태 유지 및 엣지 케이스 회귀 검증. |
+| **Must 2** | **업무 맥락 기반 Claude API 역질문 & 실패 방어 UX**<br>(`USE_MOCK=false`, 1라운드 P1~P5 고정 객관식 0토큰 + 팝업 객관식/기타 배치 설문, `slot_schema` Prompt Caching, `<<<USER_DATA>>>` system/user 분리, `billing_summary` 초압축, 타임아웃·재시도·PII 전송 미리보기) | 14주차 완료<br>(15주차 피드백·스키마 보강) | **[데모 가치]** 단순 표를 넘어 업무 맥락을 수집하고 장애 시 앱이 죽지 않는 방어 성숙도를 시연.<br>**[리스크/검증]** 15주차에 **리포트 상단 개조식 프롬프트 · 물결표(`~`) 취소선 이스케이프 1줄 패치 · Anthropic `output_config`(Structured Outputs) 이중 잠금**만 보강. |
+| **Must 3** | **카탈로그 기반 SaaS 추천 후보 세트 & 절감액 시뮬레이션 리포트**<br>(국내 스타트업 30개 SaaS 카탈로그 JSON + `simulate_cost_optimization()` Python 비용·절감액 계산 → LLM 추천 카드 렌더링) | 14주차 선설계<br>→ **15주차 완성** | **[데모 가치]** 14주차까지 `"정보 없음"`으로 처리되던 월 예상 절감액을 Python 계산 근거와 함께 완성해 6단계 E2E 파이프라인 완주.<br>**[리스크/검증]** 기존 카탈로그 JSON + `quant_analysis.py` 확장이라 신규 기술 리스크가 없으며, 정상·경계·예외 단위 테스트 4건 명세 완료. |
+| **Should** | **`st.data_editor` 기반 부서별 도구·Must-Keep·숙련도 체크표** 및 계약 주의사항(`contract_warnings`) 안내 | 아이디어 / 보류 | Must 3개 검증 완료 후 여유 시간에만 착수. 없어도 시연 핵심 흐름(누수 진단 → 추천·절감액)에 지장 없음. |
+| **Should** | **통합 테스트 Mock/Real 분리 정비** (`test_integration.py`의 `USE_MOCK=false` 시 실패 1건 정리 및 `load_static_json` 직접 단위 테스트 추가) | 13~14주차 인지 | Must 완료 후 테스트 안정성 보강 차원에서 정리. |
+| **Could** | **설문 진행 중 실시간 예상 정확도(%) 표시 UI** | 14주차 시연 중 아이디어 언급 | 12/03 시연 중 향후 UX 개선안으로 언급했으나 Must 범위 밖이며 정확도 산식 검증 비용이 커 **16주차 향후 로드맵으로 명시 분리**. |
 | **Could** | **리포트 PDF/CSV 내보내기 및 대표 결재 문서 자동 생성** | 아이디어 | 화면 렌더링만으로 데모 가치 충족. 문서 레이아웃 검증 비용이 커 16주차 향후 로드맵으로 이관. |
-| **Could** | **로그인·다중 사용자·월별 구독 추이 DB 영구 저장** | 아이디어 | 인증·DB 도입은 15주차 신규 기술 리스크가 크고 1회성 진단 시연 동선에 불필요. 향후 과제로 이관. |
-| **Could** | **드래그 앤 드롭 인터랙티브 조직도 UI 및 부서별 담당자 미니 설문 링크 배포·취합** | 14주차 아이디어 | 경영지원 1인이 전 부서 취향·숙련도를 대신 답하기 어려운 한계를 해결할 확장안이나, 프론트엔드·백엔드 복잡도가 높아 16주차 향후 로드맵으로 제시. |
+| **Could** | **로그인·다중 사용자·월별 구독 추이 DB 영구 저장 / 극초기 툴 발굴·비SaaS B2B 확장** | 아이디어 | 인증·DB 도입은 15주차 신규 기술 리스크가 크고 1회성 진단 시연 동선에 불필요. 향후 과제로 이관. |
+| **Could** | **드래그 앤 드롭 인터랙티브 조직도 UI 및 부서별 담당자 미니 설문 링크 배포·취합** | 14주차 아이디어 | 경영지원 1인이 전 부서 취향·숙련도를 대신 답하기 어려운 한계를 해결할 확장안이나, 구현 복잡도가 높아 16주차 향후 로드맵으로 제시. |
 | **Won't** | **법인카드사·ERP·개별 SaaS 실시간 API / 크롤링 연동** | 초기 구상 제거 | 인증·보안·법적 리스크가 크며 15주차 첫 시도 불가. CSV 업로드 방식으로 영구 고정. |
-| **Won't** | **실시간 환율 API 호출** | 제거 | 외부 네트워크 실패 지점 증가 대비 데모 가치가 낮아 카탈로그 고정 환율 상수로 대체. |
-| **Won't** | **LLM의 직접 비용·적합도 수치 계산 및 구독 자동 해지 실행** | 설계 원칙상 금지 | 수치 환각 방지 및 최소 권한 원칙 준수를 위해 계산은 Python 전담, 실행은 결재 근거 제시로 제한. |
+| **Won't** | **실시간 환율 API 호출** | 제거 | 외부 네트워크 실패 지점 증가 대비 데모 가치가 낮아 카탈로그 고정 원화 단가로 대체. |
+| **Won't** | **LLM의 직접 비용·적합도 수치 계산 및 구독 자동 해지 실행** | 설계 원칙상 금지 | 수치 환각 방지 및 최소 권한 원칙 준수를 위해 금액 계산은 Python 전담, 실행은 결재 근거 제시로 제한. |
 
 ---
 
-### 1-4. 토큰 절감 아키텍처 전략 및 향후 로드맵
+### 1-4. 토큰 절감 아키텍처 전략 (14주차 구현 완료 · 15주차 유지)
 
-13주차 실제 API 통합 테스트 결과(호출당 평균 입력 약 5,000~5,500토큰, 누적 약 39회 호출)를 분석하여, 15주차 구현과 16주차 시연에서 비용과 응답 지연을 통제하기 위한 4가지 전략을 적용한다.
+13주차 실제 API 통합 테스트 결과(호출당 평균 입력 약 5,050토큰, 누적 약 39회 호출)를 분석하여, 14주차에 다음 4가지 토큰 통제 전략을 구현·검증 완료했다.
 
-1. **호출 횟수 압축 (Multi-turn → 2-Shot 구조)**
-   - 1라운드(업무 프로세스 P1~P5 선택)는 LLM을 호출하지 않는 **0토큰 고정 객관식 팝업**으로 처리한다.
-   - 이후 `객관식 배치 역질문 생성(1회)` → `최종 추천 리포트 생성(1회)`으로 호출 횟수를 최소화한다.
-2. **Prompt Caching (`ephemeral`) 및 동적 슬롯 필터링**
-   - `data/slot_schema.json`(494행)과 공통 지침을 `system` 블록으로 분리하고 `cache_control: {"type": "ephemeral"}`을 적용해 5분 내 연속 호출 시 입력 토큰과 대기 시간을 절감한다.
+1. **호출 횟수 압축 (Multi-turn → 0토큰 1라운드 + 배치 설문 구조)**
+   - 1라운드(업무 프로세스 P1~P5 선택)는 LLM을 호출하지 않는 **0토큰 고정 객관식 팝업**으로 처리하고, 후속 질문은 페이지당 최대 5문항 배치(`MAX_QUESTIONS_PER_PAGE = 5`)로 묶어 호출 횟수를 압축했다.
+2. **Prompt Caching (`ephemeral`) 적용**
+   - `data/slot_schema.json`(494행)을 `system` 첫 블록으로 배치하고 `cache_control: {"type": "ephemeral"}`을 적용해, 5분 내 연속 호출 시 2회차 이후 매 호출마다 **약 6,790~6,803토큰의 캐시 적중(`cache_read_input_tokens`)**을 실측 확인했다.
 3. **초압축 요약 데이터(`billing_summary`) 전송**
-   - 원시 CSV 행과 PII를 제외한 `총 월 비용`, `부서별 총액`, `부서별 사용 서비스 목록`만 요약 JSON으로 전달해 토큰 증가 없이 예산 규모 파악 정확도를 높인다.
-4. **모델 및 출력 상한(`max_tokens`) 이원화**
-   - 개발·반복 테스트 및 역질문 생성은 경량 모델(`claude-haiku-5-5`)을 유지하고, 최종 품질 확인 및 16주차 라이브 시연 시 환경변수(`LLM_MODEL`) 전환만으로 `claude-sonnet-4-6`을 사용한다.
+   - 원시 CSV 행과 PII를 제외한 `총 월 비용`, `부서별 총액`, `부서별 사용 서비스 목록`만 `_build_billing_summary()`로 압축 전송해 토큰 급증 없이 예산 맥락 정확도를 높였다.
+4. **모델 이원화 (`LLM_MODEL` 환경변수 전환)**
+   - 개발·반복 테스트는 경량 모델(`claude-haiku-5-5`)을 유지하고, 최종 품질 확인 및 16주차 라이브 시연 시 환경변수(`LLM_MODEL`) 전환만으로 상위 모델(`claude-sonnet-4-6`)을 사용한다.
 
 ---
 
@@ -73,7 +74,7 @@ BIRDS 팀은 13주차 통합 배포 검증 결과를 바탕으로, 남은 2주(1
 
 ### 2-1. 계층 구조
 
-BIRDS는 **화면(`app.py`) → 연결 창구(`backend.py`) → 코어(`core/`)** 3계층으로 나뉜다. 화면은 계산과 LLM 호출을 하지 않고, 수치 계산은 Python 코어가 전담하며, LLM은 질문 생성과 리포트 서술만 맡는다.
+BIRDS는 **화면(`app.py`) → 연결 창구(`backend.py`) → 코어(`core/`)** 3계층으로 나뉜다. 화면은 계산과 LLM 호출을 하지 않고, 수치 계산은 Python 코어가 전담하며, LLM은 질문 생성과 리포트 서술만 맡는다. 실행 코드는 Streamlit Community Cloud 배포 및 `pytest` 경로 유지를 위해 저장소 루트에 배치하고, 주차별 제출 산출물은 루트 직하 `week13/`, `week14/`, `week15/` 폴더로 정리한다.
 
 ```text
 app.py (Streamlit 화면)
@@ -96,6 +97,9 @@ data/
   └─ test_data/                           예외 검증용 CSV (CP949·빈 행·열 누락)
 demo_birds_45.csv                         최종 시연용 결제 내역
 tests/                                    pytest 9개 파일 (5-4 매핑표)
+docs/                                     설계 문서 원본(FINAL_DESIGN.md, flowchart_final.png 등)
+ai_log/                                   팀원별 AI 사용·수정·검증 과정 기록
+week13/ · week14/ · week15/               주차별 과제 제출 산출물 정리 폴더 (루트 직하)
 ```
 
 > `core/template.py`는 지시문 문구만 담고, `llm_utils.build_prompt_template()`이 이를 불러와 데이터와 `<<<USER_DATA>>>` 구분자로 조립한다. 문구 수정이 호출 코드에 영향을 주지 않도록 분리했다.
@@ -225,7 +229,7 @@ LLM 출력은 확률적 결과이므로 `core/schema.py`의 `TypedDict` 계약�
 
 | 출력 DTO | 필수 키 및 타입 계약 | 선택/확장 키 및 허용값 | 위반 시 방어 동작 |
 | :--- | :--- | :--- | :--- |
-| **`QuestionBatch`** | `round_number: int`<br>`questions: list[QuestionItem]`<br>`can_finish_now: NotRequired[bool]` *(생략 가능)* | 각 `QuestionItem`:<br>- `question: str`, `slot_id: str`, `category: str`<br>- `priority: Literal["required", "conditional", "optional"]`<br>- `options: NotRequired[list[str]]` *(14주차 객관식 확장; 비어 있으면 UI가 주관식 폴백)* | 마크다운 코드펜스 제거 후 `json.loads()` → 키/타입 불일치 시 `ValueError`/`TypeError` → `_call_and_parse_llm_response()`가 **1회 자동 재요청** → 재실패 시 `LLMResponseError(raw_response)` 전달 및 UI `다시 시도` 버튼 노출 |
+| **`QuestionBatch`** | `round_number: int`<br>`questions: list[QuestionItem]` | `can_finish_now: NotRequired[bool]` *(생략 가능)*<br>각 `QuestionItem`:<br>- `question: str`, `slot_id: str`, `category: str`<br>- `priority: Literal["required", "conditional", "optional"]`<br>- `options: NotRequired[list[str]]` *(14주차 객관식 확장; 비어 있으면 UI가 주관식 폴백)* | 마크다운 코드펜스 제거 후 `json.loads()` → 키/타입 불일치 시 `ValueError`/`TypeError` → `_call_and_parse_llm_response()`가 **1회 자동 재요청** → 재실패 시 `LLMResponseError(raw_response)` 전달 및 UI `다시 시도` 버튼 노출 |
 | **`FinalReport`** | `summary: str`<br>`candidate_sets: list[dict]` | `candidate_sets[]` 항목:<br>- `set_id`, `title`, `fit_percent`, `monthly_cost_krw`, `monthly_saving_krw`, `matching_reasons`, `tradeoffs`, `recommendations`, `approval_summary`<br>- 미산출 수치(`null`) 허용 → UI에서 `"정보 없음"` 안전 표시 | 동일(코드펜스 방어 + 1회 자동 재요청 + 재실패 시 원문 보존 및 `다시 시도` 버튼). 외부 테스트는 실제 API 대신 Mock 응답(정상·깨진 JSON·스키마 위반)으로 비용 없이 검증 |
 
 ---
@@ -234,52 +238,60 @@ LLM 출력은 확률적 결과이므로 `core/schema.py`의 `TypedDict` 계약�
 
 ### 4-1. 3계층(UI · 백엔드 · LLM) 정상 및 예외 분기 흐름
 
-```text
-[사용자] 결제 내역 CSV 업로드
-  │
-  ▼
-[UI: app.py] st.file_uploader 수신 (미업로드 시 필수 열 9종 표·템플릿 표시 후 st.stop)
-  ├─ 10만 행 초과 ──▶ st.error("기간을 나눠 업로드") ──▶ st.stop (재업로드 대기)
-  ▼
-[백엔드: backend.py] load_csv_with_encoding()
-  ├─ UTF-8 실패 ──▶ seek(0) 후 CP949 자동 재시도 ──▶ 성공 시 detected_encoding="cp949" 저장(st.warning 유지)
-  ├─ 빈 파일 / 0행 / 인코딩 실패 ──▶ reset_upload_state() ──▶ st.error + st.stop
-  ▼
-[코어: core/data_processing.py & quant_analysis.py]
-  ├─ mask_pii_data() → clean_billing_csv() (필수 열 누락·유효 0행 시 ValueError → st.error + st.stop)
-  ├─ calculate_seat_leakage() & detect_duplicate_tags() (카탈로그 누락 시 FileNotFoundError → st.error + st.stop)
-  ▼
-[UI: app.py] session_state.audit_result 저장 → KPI · 부서/주기 필터 · 차트 · 정제 표 렌더링
-  │  (동일 file_id Rerun 시 재연산 차단 / 파일 교체 시 reset_upload_state()로 필터·챗봇 전체 초기화)
-  ▼
-[사용자] "AI와 진단하기" 시작 (1라운드 P1~P5 고정 객관식 0토큰 또는 팝업 객관식 설문)
-  │
-  ▼
-[백엔드 → LLM: core/llm_utils.py]
-  ├─ get_llm_summary_preview()로 원시 행·card_holder_pii 제거 후 요약 JSON 생성 (<데이터> 구분자 적용)
-  ├─ call_llm_request() 호출 (system 블록에 slot_schema.json Prompt Caching 적용, 연결 5초/응답 60초)
-  │    ├─ RateLimitError / APITimeoutError ──▶ _call_with_retry(): 1초 대기 후 1회 자동 재시도
-  │    │      └─ 재실패 시 ──▶ st.warning/st.error + [다시 시도] 버튼 (앱 중단 없음)
-  │    ├─ APIConnectionError / 기타 API 오류 ──▶ 오류 유형 안내 + [다시 시도] 버튼 (Traceback 비노출)
-  │    └─ JSON 파싱·스키마 위반 ──▶ _call_and_parse_llm_response(): 1회 자동 재요청
-  │           └─ 재실패 시 ──▶ LLMResponseError(원문 보존) + st.error + [다시 시도] 버튼
-  ▼ (정상 JSON 통과)
-[UI: app.py] session_state(chat_state, chat_history) 갱신 → 설문 완료/스킵 후 "최종 리포트 생성" 클릭
-  │
-  ▼
-[백엔드 → LLM] generate_final_report() (동일 재시도·파싱 방어 경로 적용)
-  ▼ (정상 FinalReport 통과)
-[UI: app.py] session_state 저장 → 추천 조합 카드 렌더링 + "🔒 LLM 전송 데이터 미리보기" 표시
-             (이후 필터·위젯 Rerun 발생 시에도 session_state에서 결과 유지, API 재호출 없음)
-```
+![종합 시퀀스 플로우차트](./flowchart_final.png)
+
+- **주요 예외·방어 분기 5종 요약**
+  1. **행 수 상한 차단 (`app.py`)**: 10만 행 초과 CSV 업로드 시 상태 초기화 후 기간 분할 업로드 안내(`st.error` + `st.stop`)
+  2. **인코딩 복구 및 CSV 검증 (`backend.py` · `core/data_processing.py`)**: UTF-8 실패 시 `seek(0)` 후 CP949 자동 폴백(성공 시 `detected_encoding="cp949"` 유지), 빈 파일·파싱 실패·필수 열 누락·정제 후 0행·카탈로그 부재 시 상태 초기화 후 `st.error` + `st.stop`
+  3. **API 일시 오류 재시도 (`backend._call_with_retry`)**: `RateLimitError`·`APITimeoutError` 발생 시 1초 대기 후 1회 자동 재시도(연결 5초·응답 60초, `slot_schema.json` Prompt Caching 적용), 재실패·기타 API 오류 시 Traceback 비노출 안내 및 `다시 시도` 버튼 제공
+  4. **JSON 스키마 검증 및 자동 재요청 (`backend._call_and_parse_llm_response`)**: 첫 파싱 실패 시 동일 프롬프트 1회 자동 재요청, 재실패 시 `LLMResponseError`로 응답 원문(`llm_raw_response`) 보존 및 `다시 시도` 버튼 제공
+  5. **Rerun 보호 (`st.session_state`)**: 동일 `uploaded_file_id`의 CSV 재분석 차단, 설문 상태(`chat_state`·`survey_pages`) 및 최종 리포트(`final_report`)를 세션에 저장해 일반 위젯 Rerun 시 LLM API 재호출 방지
+
+---
 
 ### 4-2. `st.session_state` 상태 보존 항목 (상세: `docs/session_state_design.md`)
 
-| 구분 | 저장 키 (`st.session_state`) | 역할 및 Rerun 보호 목적 |
+#### 1) `st.session_state` 전체 키
+
+| 키 이름 | 자료형 / 기본값 | 초기화·수명 | 읽는 곳 / 역할 | 쓰는 곳 |
+| :--- | :--- | :--- | :--- | :--- |
+| `audit_result` | `dict` / `None` | 상단 가드 `None`; 파일 변경 시 리셋 | 결과 안내, 필터·차트·정제 표, 챗봇 컨텍스트 생성의 원천 | CSV 분석 성공 시 `backend.run_audit_from_df()` 결과 저장 |
+| `uploaded_file_id` | `str` / `None` | 상단 가드 `None`; 파일 변경 시 리셋 | 현재 업로드가 새 파일인지 판단해 CSV 재처리를 막음 | CSV 분석 성공 시 현재 `uploaded.file_id` 저장 |
+| `detected_encoding` | `str` / `None` (`"utf-8"` 또는 `"cp949"`) | 상단 가드 `None`; 파일 변경 시 리셋 | CP949 업로드 경고 표시; Rerun 후에도 유지 | CSV 로드 성공 시 실제 사용 인코딩 저장 |
+| `dept_filter` | `str` / `"전체"` | `FILTER_DEFAULTS`; 파일 변경·제거 시 기본값 복원 | 부서 필터 및 `filter_and_summarize()` 입력 | `key="dept_filter"` 사이드바 selectbox |
+| `cycle_filter` | `str` / `"전체"` | `FILTER_DEFAULTS`; 파일 변경·제거 시 기본값 복원 | 결제 주기 필터 및 `filter_and_summarize()` 입력 | `key="cycle_filter"` 사이드바 selectbox |
+| `chat_state` | `dict` / `None` | 상단 가드 `None`; 파일 변경·진단 초기화 시 리셋 | 설문 진행·완료 판단, 현재 질문·슬롯 상태; 백엔드 답변/스킵/리포트 입력 | `initialize_chat`, 페이지 제출·되감기·스킵 결과 |
+| `chat_history` | `list[dict]` / `[]` | 상단 가드 `[]`; 새 진단 또는 파일 변경 시 비움 | 현재 `app.py`에서 별도 렌더링하지 않는 대화 메시지 버퍼; 화면의 질문 이력은 `survey_pages`로 렌더링 | 사용자 답변, assistant 질문, 스킵 안내를 append |
+| `chat_finished` | `bool` / `False` | 상단 가드 `False`; 새 진단/파일 변경 시 초기화 | 질문 입력 화면과 완료 화면 분기 | 페이지 생성·제출 결과, 전체 스킵에서 갱신 |
+| `chat_audit_context` | `dict` / `None` | 상단 가드 `None`; 파일 변경·진단 초기화 시 리셋 | 후속 질문·최종 리포트 요청에 전달하는 집계 요약 | `initialize_chat()`에서 생성한 요약 컨텍스트 저장 |
+| `final_report` | `dict` / `None` | 상단 가드 `None`; 새 진단·파일 변경 시 초기화 | 추천 후보 렌더링; `None`일 때만 최종 리포트 생성 버튼 표시 | `generate_final_report()` 정상 완료 결과 저장 |
+| `pending_llm_operation` | `dict` / `None` | 상단 가드 `None`; 성공 시 제거, 파일 변경 시 리셋 | 실패한 CSV 분석/질문/리포트 작업을 식별하고 재시도 UI 표시 | LLM 작업 시작·실패 때 `{kind, ...}` 작업 저장 |
+| `llm_error_message` | `str` / `None` | 상단 가드 `None`; 성공·파일 변경 시 제거 | 실패 시 오류 유형 안내 | `_execute_llm_operation()` 예외 처리 |
+| `llm_raw_response` | `str` / `None` | 상단 가드 `None`; 파일 변경·재시도 시작 시 제거 | 파싱 재시도 후에도 실패한 응답 원문 표시 | `LLMResponseError.raw_response` 보존 |
+| `survey_open` | `bool` / `False` | 설문 기본값 루프; 종료·파일 변경 시 닫음 | 상세 진단 팝업을 열지 판단 | 진단 시작, 설문 이어하기, 팝업 닫기·완료 동작 |
+| `survey_work_type` | `list[str]` / `[]` | 설문 기본값 루프; 파일 변경·진단 초기화 시 비움 | 현재 설문 업무 유형 표시 | 진단 시작 성공 시 선택 유형 저장 |
+| `survey_work_type_draft` | `list[str]` / `[]` | 설문 기본값 루프; 파일 변경·진단 초기화 시 비움 | 설문 팝업을 닫았다 다시 열 때 업무 유형 선택 복원 | 업무 유형 선택 변경·팝업 닫기 시 갱신 |
+| `survey_work_type_selection` | `list[str]` / `[]` | 설문 기본값 루프; 파일 변경·진단 초기화 시 비움 | 업무 유형 선택 위젯 값 | `st.pills`의 `key`; 진단 시작 시 선택 유형 확정 |
+| `survey_pages` | `list[dict]` / `[]` | 설문 기본값 루프; 파일 변경·진단 초기화 시 비움 | 질문 페이지, 이전 답변, 작성 중 초안 및 페이지 이력 표시 | 질문 생성·제출·스킵·페이지 되감기에서 갱신 |
+| `survey_page_index` | `int` / `0` | 설문 기본값 루프; 새 진단·파일 변경 시 0 | 현재/이전 질문 페이지 선택 | 페이지 이동·새 질문 생성·이력 보기에서 갱신 |
+| `survey_history_open` | `bool` / `False` | 설문 기본값 루프; 파일 변경·새 진단에서 닫음 | 설문 팝업이 과거 대화 열람 모드인지 판단 | 완료 후 이전 답변 보기 등에서 설정 |
+| `confirm_whole_skip_return_to_survey` | `bool` / `False` | 설문 기본값 루프; 파일 변경·확인 취소/완료 시 초기화 | 전체 스킵 확인 팝업을 닫거나 취소했을 때 설문 복귀 여부 | 전체 스킵 확인 팝업 진입 시 설정 |
+| `confirm_restart_return_to_survey` | `bool` / `False` | 설문 기본값 루프; 파일 변경·확인 취소/완료 시 초기화 | 진단 초기화 확인 후 설문 복귀 여부 | 설문 내부에서 처음부터 다시 시작 선택 시 설정 |
+| `chat_restart_page_index` | `int` / `None` | 설문 기본값 루프; 파일 변경·초기화 시 `None` | 현재 코드에서 읽는 곳 없이 `None`으로 초기화·재설정되는 호환/잔여 키 | 초기화 진입·완료 때 `None` 대입 |
+| `chat_restart_return_to_survey` | `bool` / `False` | 설문 기본값 루프; 파일 변경·초기화 시 `False` | 재시작 취소 핸들러에서 설문 복귀 여부 확인; 현재 코드상 `True` 대입 경로 없음 | 초기화 진입·완료 때 `False` 대입 |
+| `confirm_chat_restart` | `bool` / 팝업 호출 직전만 생성 | 상단 기본값 없음; `st.session_state.pop()`으로 읽으며 삭제 | 진단 초기화 확인 팝업을 띄우는 일회성 신호 | 진단 기록 초기화 버튼에서 `True` 설정 |
+| `confirm_whole_skip` | `bool` / 팝업 호출 직전만 생성 | 상단 기본값 없음; `st.session_state.pop()`으로 읽으며 삭제 | 전체 스킵 확인 팝업을 띄우는 일회성 신호 | 전체 스킵 버튼에서 `True` 설정 |
+
+#### 2) LLM 역질문 팝업의 동적 키
+
+| 키 패턴 | 자료형 / 용도 | 생성·갱신 |
 | :--- | :--- | :--- |
-| **업로드·감사 결과** | `audit_result`, `uploaded_file_id`, `detected_encoding` | 동일 파일 Rerun 시 CSV 정제·분석 재연산 차단, CP949 경고 배너 유지 |
-| **대시보드 필터** | `dept_filter`, `cycle_filter` | 부서·결제 주기 선택 유지, 파일 교체 시 위젯 생성 전 `"전체"`로 일괄 리셋 |
-| **AI 설문·진단 상태** | `chat_state`, `chat_history`, `chat_finished`, `chat_audit_context`, `confirm_chat_restart` | 대화·설문 누적 보존, 팝업/재시작 확인 처리, 완료 후 리포트 재호출 방지 |
+| `survey_answer_{page_index}_{slot_id}` | `str`; 선택지가 없는 질문의 직접 입력 | `st.text_area`; 답변 제출/초안 저장 시 반영 |
+| `survey_choice_{page_index}_{slot_id}` | `str`; 객관식 선택 | `st.radio`; 옵션에 `"기타"`를 UI에서 추가 |
+| `survey_other_{page_index}_{slot_id}` | `str`; `"기타"` 선택 시 보충 입력 | `st.text_input` |
+| `survey_skip_{page_index}_{slot_id}` | `bool`; 해당 질문 스킵 표시 | 질문별 스킵/취소 버튼 |
+| `survey_skip_button_{page_index}_{slot_id}` | Streamlit 버튼 상태 | 질문별 스킵 버튼의 명시적 위젯 키 |
+| `retry_audit_llm`, `retry_chat_llm` | Streamlit 버튼 상태 | 오류 유형/화면에 따라 다시 시도 버튼에 부여되는 키 |
 
 ---
 
@@ -384,32 +396,32 @@ R1~R4는 12주차 교차 테스트에서 받은 피드백 중 화면 흐름에 �
 
 ### 부록 1. 15주차 기능 단위 역할 분담 및 PR 규칙
 
-수직 분할(UI/백엔드 분리)을 지양하고 **Must 기능 단위**로 담당을 나누며, 15주차부터 `main` 직접 커밋을 금지하고 **`기능 브랜치 → PR(프롬프트 이력 링크 포함) → 타 팀원 1인 이상 리뷰 승인 → 병합`** 규칙을 적용한다.
+수직 분할(UI/백엔드 분리)을 지양하고 **Must 기능 단위**로 담당을 나누며, `main` 직접 커밋을 금지하고 **`기능 브랜치 → PR(프롬프트 이력 링크 포함) → 타 팀원 1인 이상 리뷰 승인 → 병합`** 규칙을 적용한다. *(14주차에 이미 `main` 브랜치 PR 1명 승인 보호 규칙 활성화 완료)*
 
 | 담당자 | 15주차 핵심 담당 (Must 기능 단위) | 교차 리뷰 담당 |
 | :--- | :--- | :--- |
-| **강규민 (PM)** | **Must 3 통합 & 릴리즈 총괄**: 카탈로그 기반 비용·절감액 계산 결과를 `backend.py`·`app.py`에 연결, 배포 환경(`LLM_MODEL=claude-sonnet-4-6`) 최종 검증 및 16주차 시연 총괄 | 차세연 PR 리뷰 |
-| **김서연** | **Must 2 설문·리포트 UX 완성**: 팝업(`@st.dialog`) 객관식 설문 안정화, Must 3 추천 카드에 계산된 적합도·월 비용·절감액 렌더링 반영 및 수동 E2E 검증 | 장형욱 PR 리뷰 |
-| **차세연** | **Must 2 프롬프트·입력 요약 & Must 1 회귀 검증**: 객관식 프롬프트(`system`/`user` 분리)·초압축 `billing_summary` 정교화, 입력 검증(10만 행 상한 백엔드 이전 검토) 및 `pytest` 일괄 검증 | 박지우 PR 리뷰 |
-| **장형욱** | **Must 2 캐싱 최적화 & Must 3 정량 스코어링**: `slot_schema.json` Prompt Caching 안정화, `quant_analysis.py`에 카탈로그 기반 조합별 비용·절감액 계산 함수 구현 및 단위 테스트 작성 | 김서연 PR 리뷰 |
-| **박지우** | **Must 3 카탈로그 데이터 & 교차 테스트 검증**: 국내 스타트업 30개 SaaS 카탈로그 가격·태그 정합성 보강, 타 팀 교차 테스트 대응, 시연 데이터(`demo_birds_45.csv`) 및 최종 문서·회고 정리 | 강규민 PR 리뷰 |
+| **강규민 (PM)** | **Must 3 통합 & 릴리즈 총괄**: `simulate_cost_optimization()` 결과를 `backend.py`·`app.py` 파이프라인에 연결, 배포 환경(`LLM_MODEL=claude-sonnet-4-6`) 최종 검증 및 16주차 발표·라이브 시연 총괄 | 차세연 PR 리뷰 |
+| **김서연** | **Must 2·3 리포트 UX 완성**: Must 3 추천 카드에 Python 계산 월 비용·절감액 렌더링 반영, `app.py` 요약문 **물결표(`~`) 취소선 이스케이프 1줄 패치** 적용 및 수동 E2E 검증 | 장형욱 PR 리뷰 |
+| **차세연** | **Must 2 프롬프트·스키마 이중 잠금 & 회귀 검증**: `core/template.py` 리포트 상단 `summary` **개조식 불릿 지시** 반영, Anthropic **`output_config`(Structured Outputs) API 레벨 스키마 이중 잠금** 적용, `load_static_json` 직접 단위 테스트 추가 및 `pytest` 전체 일괄 검증 | 박지우 PR 리뷰 |
+| **장형욱** | **Must 3 정량 가격 시뮬레이션 구현**: `core/quant_analysis.py`에 카탈로그 기반 조합별 비용·절감액 계산 함수(`simulate_cost_optimization()`) 구현 및 단위 테스트 4건(정상 2·경계 1·예외 1) 작성, Prompt Caching 안정화 | 김서연 PR 리뷰 |
+| **박지우** | **Must 3 카탈로그 정합성 & 교차 테스트 검증**: 국내 스타트업 30개 SaaS 카탈로그 가격·태그 검수 보강, 타 팀 교차 테스트 대응, 시연 데이터(`demo_birds_45.csv`) 검증 및 `week15/` 최종 문서·회고 정리 | 강규민 PR 리뷰 |
 
 ### 부록 2. 리스크 대응 및 축소 계획 (Plan B)
 
 | 리스크 상황 | 대응 계획 (Plan B) |
 | :--- | :--- |
-| **30개 SaaS 카탈로그 요금·태그 검수 지연** | 시연용 데이터에 등장하는 핵심 15~20개 SaaS를 우선 확정해 Must 3 계산을 완주하고, 나머지 도구는 추후 확장 대상으로 명시 |
-| **통합 브랜치 충돌 또는 배포 장애 발생** | 마감 24시간 전까지 `pytest` + 실제 연동 통과 건만 `main` 반영. 미해결 시 검증 완료된 **13주차 안정본 + 팝업/캐싱 단위 검증본**으로 즉시 롤백해 무중단 시연 보장 |
+| **30개 SaaS 카탈로그 요금·태그 검수 지연** | 시연용 데이터(`demo_birds_45.csv`)에 등장하는 핵심 15~20개 SaaS를 우선 확정해 Must 3 계산을 완주하고, 나머지 도구는 추후 확장 대상으로 명시 |
+| **Anthropic `output_config` 적용 또는 통합 브랜치 충돌 발생** | `output_config` 이슈 시 기존 `_validate_typed_dict_keys()` + 1회 재요청 방어 체계 유지. 마감 24시간 전까지 `pytest` + 실제 연동 통과 건만 `main` 반영하며, 미해결 시 검증 완료된 **14주차 배포 안정본**으로 즉시 롤백해 무중단 시연 보장 |
 | **팀원 결원·일정 충돌 발생** | Must 3 계산 로직(형욱)과 카탈로그(지우) 지연 시 PM(규민)·세연이 페어로 인계하고, Should 항목(`st.data_editor` 체크표 등)을 즉시 제외해 Must 3개 완주에 집중 |
 
 ### 부록 3. 보안 체크리스트 설계 반영 확인 (5~13주차 연동)
 
 - **API 키 보호**: `.env`는 `.gitignore` 제외, 클라우드 배포는 Streamlit `Secrets` 분리 관리, 전 팀원 `git log --all` 히스토리 검사 완료(`screenshots/week13/git_security_*.png`).
 - **PII 차단**: `mask_pii_data()` 1차 마스킹 + `_strip_pii()` 2차 제거 + `get_llm_summary_preview()`로 화면 미리보기와 실제 LLM 전송 데이터 100% 일치 보장(`live_pii_check.png` 교차 확인).
-- **입력·출력·인젝션 방어**: 확장자·인코딩·필수 열 9종·0행·10만 행 상한 검증, `<데이터>` 구분자 및 시스템 지침 분리, `parse_and_validate_json()` 스키마 강제 검증 후 렌더링(임의 실행 금지).
+- **입력·출력·인젝션 방어**: 확장자·인코딩·필수 열 9종·0행·10만 행 상한(`app.py`) 검증, `<<<USER_DATA>>>` 구분자 기준 `system`(지시) / `user`(`<데이터>` 감싼 요약) 역할 분리, `parse_and_validate_json()`(`_validate_typed_dict_keys` 재귀 검증) 통과 후 렌더링(임의 실행 금지).
 
 ### 부록 4. 14주차 대면 설계 리뷰(Sign-off) 보완 사항 반영 내역
 
 | 일자 | 판정 결과 | 교수님 지적 / 보완 요청 사항 | 반영 내용 및 관련 커밋 |
 | :---: | :---: | :--- | :--- |
-| 2026-12-03 | *(리뷰 후 기입)* | *(대면 설계 리뷰 피드백 기록 예정)* | *(15주차 1차시 마감 전 반영 후 커밋 해시 기재)* |
+| 2026-12-03 | 승인 (보완 사항 반영) | 1. 최종 추천 리포트 상단 요약 문단을 문장 대신 **짧은 항목(개조식)**으로 개선할 것<br>2. 최종 발표(12/22)에서 **배경→문제→해결→이득** 구조와 한 문장 서비스 소개를 명확히 하고, 깔끔한 PPT + 라이브 시연으로 준비할 것<br>3. 호평 요소(**JSON 기반 업무 규격화·LLM 통제, Python 사전 필터링, 토큰 절감 및 압축 정보 전달**)를 별도 슬라이드로 강조할 것 | 1. **[14주차 문서 반영]** `FinalReport["summary"]` 타입(`str`) 유지 + 15주차 `core/template.py` 개조식 불릿 지시 및 `app.py` 물결표(`~`) 취소선 이스케이프 1줄 패치 계획을 1장·2장·부록 1에 명문화 (`docs/week14-final` PR)<br>2. **[15~16주차 반영]** 15주차 구현 완료 후 16주차 발표 PPT에 배경·문제·이득 도입부와 JSON 통제·토큰 절감 아키텍처 단독 슬라이드 반영 예정 |
