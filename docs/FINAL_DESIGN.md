@@ -131,23 +131,29 @@ data/
 
 핵심 함수의 책임·입출력·예외 처리를 정리한다. 형식은 팀 노션 "함수 명세서 & 테스트 케이스 표"의 입출력 명세 열(함수명·책임·입력·출력·LLM 목)을 따르고, 예외·경계 열을 더했다.
 
-> **이번 명세에서 제외한 함수**: 화면 표시만 돕는 보조 함수 `get_filter_options`, `get_chart_data`, `get_duplicate_table`, `rename_columns_for_display`, `get_required_columns_guide`, `get_template_csv_bytes`와 내부 변환 함수(`_to_json_safe`, `parse_date`, `normalize_cycle`, `to_monthly` 등)는 데이터 흐름을 바꾸지 않아 제외했다.
+> **이번 명세에서 제외한 함수**: 화면 표시만 돕는 보조 함수 `get_filter_options`, `get_chart_data`, `get_duplicate_table`, `rename_columns_for_display`, `get_required_columns_guide`, `get_template_csv_bytes`, 내부 변환·검증 함수(`_to_json_safe`, `_strip_pii`, `_record_chat_page_answers`, `_validate_typed_dict_keys`, `parse_date`, `normalize_cycle`, `normalize_department`, `build_alias_map`, `to_monthly`, `adapt_duplicate_pairs_for_json`, `summarize_analysis_for_llm` 등), 이전 버전 호환 래퍼(`load_csv_with_fallback`)와 테스트용 Mock·fixture(`_call_llm_request_mock`, `make_fixture`)는 상위 함수 명세에 포함되거나 데이터 흐름을 바꾸지 않아 제외했다.
 
 ### 3-1. `backend.py` (화면이 호출하는 함수)
 
 | 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **`load_csv_with_encoding()`** | 업로드 파일을 인코딩을 판별해 읽는다. | 업로드 파일 | `(DataFrame, 인코딩명)` | 아니오 | 빈 파일 → `ValueError`, UTF-8 실패 시 CP949 재시도 |
-| **`run_audit_from_df()`** | 정제·분석 후 첫 역질문까지 생성한다. | 원본 DataFrame | `clean_df`, `seat_leakage`, `duplicate_tags`, `llm_questions` 등 | 예 | 0행·정제 후 0행 → `ValueError` |
-| **`filter_and_summarize()`** | 부서·서비스 필터를 적용하고 요약 수치를 낸다. | 정제 DataFrame, 필터 | 필터 결과·요약 수치 | 아니오 | 필터 결과 0건이면 빈 결과 |
-| **`initialize_chat()`** | 감사 결과의 질문으로 챗봇 상태를 만든다. | 감사 결과, 세션 ID | 초기 상태·첫 질문 | 아니오 | 질문이 없으면 빈 대화 |
-| **`submit_chat_answer()`** | 답변을 슬롯에 채우고 다음 질문을 정한다. | 상태, 답변, 질문 | 갱신 상태·다음 질문 | 예 | 기본 질문 4개를 모두 처리하면 추가 호출 없이 리포트 단계로 넘어감 |
-| **`skip_chat_question()`** / **`skip_whole_chat()`** | 질문 하나 또는 전체를 건너뛴다. | 상태 | 갱신 상태 | 아니오 | 전체 건너뛰기 → `end_reason="skipped"` |
-| **`get_llm_summary_preview()`** | LLM에 보낼 요약을 PII 없이 만든다. | 분석 결과 | 전송 요약 | 아니오 | `None` → 빈 목록 |
-| **`generate_final_report()`** | 상태와 요약으로 최종 리포트를 생성한다. | 상태(없어도 됨), 분석 결과 | `{summary, candidate_sets}` | 예 | 상태가 비면 기본 상태(C-01~C-04 미입력)로 잠정 추천 |
-| **`get_token_usage()`** | 누적 토큰 사용량을 조회한다. | — | 호출 수·입력/출력/합계 토큰·마지막 기록 | 아니오 | 기록 없으면 0 |
-| **`_call_with_retry()`** | 일시 오류에 재시도하며 API를 호출한다. | 프롬프트 | 응답 원문 | 예 | 레이트리밋·타임아웃 → 1초 대기 후 1회 재시도 |
-| **`_call_and_parse_llm_response()`** | 응답을 검증하고 실패 시 다시 요청한다. | 프롬프트, 형식 | 검증된 dict | 예 | 파싱 실패 → 1회 재요청, 또 실패 → `LLMResponseError(raw_response)` |
+| **`load_csv_with_encoding(uploaded_file: IO[bytes]) -> tuple[pd.DataFrame, str]`** | 업로드 파일을 인코딩을 판별해 읽는다. | 업로드 파일 객체 | `(원본 DataFrame, "utf-8" 또는 "cp949")` | 아니오 | UTF-8 실패 시 `seek(0)` 후 CP949 재시도, 빈 파일·파싱 실패·두 인코딩 모두 실패 → `ValueError` |
+| **`run_audit_from_df(raw_df: pd.DataFrame, catalog_path: str = DEFAULT_CATALOG_PATH) -> dict[str, Any]`** | PII 마스킹·정제·정량 분석을 실행한다. **LLM은 호출하지 않으며, 역질문 생성은 진단 시작 후로 지연한다.** | 원본 DataFrame, 카탈로그 경로 | `clean_df`, `clean_warnings`, `row_count`, `warning_count`, `seat_leakage`, `duplicate_tags`, `billing_summary`, `llm_questions`(빈 `questions`) | 아니오 | `None`·0행 → `ValueError`, 정제 후 0행 → `ValueError`, 카탈로그 부재 → `FileNotFoundError` |
+| **`_build_billing_summary(clean_df: pd.DataFrame) -> dict[str, Any]`** *(14주차 신규)* | LLM 전송용 초압축 비용 요약을 만든다. | 정제·마스킹된 DataFrame | `{"total_monthly_krw": int, "by_department": {부서: {"total_krw": int, "services": [...]}}}` | 아니오 | `None`·빈 DataFrame·필수 열(`department`, `service_name`, `monthly_cost_krw`) 누락 → `{}`, 비용 숫자 변환 실패 → 0, 부서·서비스 열만 집계해 PII 미포함 |
+| **`filter_and_summarize(clean_df: pd.DataFrame, department: str = "전체", billing_cycle: str = "전체") -> dict[str, Any]`** | 부서·결제 주기 필터를 적용하고 KPI 수치를 낸다. | 정제 DataFrame, 부서, 결제 주기 | `filtered_df`, `total_cost`, `wasted_seats`, `wasted_cost`, `row_count` | 아니오 | `"전체"`면 필터 미적용, 결과 0건 → 수치 0, 좌석 0 → 단가 0으로 처리 |
+| **`initialize_chat(audit_result: dict[str, Any], session_id: str, work_types: list[str]) -> dict[str, Any]`** | 선택한 주 업무(P1~P5)에 맞는 대화 상태를 만들고 질문 생성은 지연한다. | 감사 결과, 세션 ID, 주 업무 목록 | `state`(`missing_slots` = 공통 + 선택 프로세스 슬롯), `questions=[]`, `chat_history=[]`, `audit_context` | 아니오 | `work_types` 빈 목록·미지원 값 → `ValueError`, 중복 선택은 1회로 정리 |
+| **`get_ai_reply(messages: dict[str, Any], audit_context: dict[str, Any] \| None = None) -> list[dict[str, Any]]`** | 현재 상태의 미응답 슬롯으로 질문 생성 프롬프트를 만들어 LLM을 호출하고 질문 목록을 정리한다. | `{"messages", "state"}`, 분석 요약 | `[{question, slot_id, category, priority, options?}, ...]` | 예 | `messages`·`state`가 dict가 아님 → `TypeError`, 미응답 슬롯 없음 → LLM 미호출·`[]`, 응답 중 미응답 슬롯이 아니거나 중복된 `slot_id`는 버림, `options`가 리스트일 때만 포함 |
+| **`generate_chat_question_page(state: dict[str, Any], audit_context: dict[str, Any] \| None = None) -> dict[str, Any]`** *(14주차 신규)* | 미응답 슬롯에 대한 객관식 질문 묶음(1페이지)을 생성한다. | 상태, 분석 요약 | `state`, `state_before`(되돌리기용 사본), `questions`, `finished` | 예 | 남은 슬롯 없음 → LLM 미호출·`end_reason="completed"`, 생성 질문 0개 → `end_reason="no_questions"`, 페이지당 최대 5문항, API·파싱 예외는 UI로 전달 |
+| **`submit_chat_page(state: dict[str, Any], answers: dict[str, str], skipped_slots: list[str], audit_context: dict[str, Any] \| None = None) -> dict[str, Any]`** *(14주차 신규)* | 현재 페이지의 답변·스킵을 검증·반영하고 다음 페이지를 생성한다. | 상태, 슬롯별 답변, 스킵 슬롯, 분석 요약 | `state`, `questions`, `finished` (다음 페이지 생성 시 `state_before` 포함) | 예 | 미응답 문항·현재 질문에 없는 문항·답변/스킵 동시 제출·빈 답변 → `ValueError`, 남은 슬롯 없음 → LLM 미호출·`end_reason="completed"`, 그 외 `round_number + 1` 후 다음 페이지 생성 |
+| **`rewind_chat_to_page(state_before: dict[str, Any], questions: list[dict[str, Any]]) -> dict[str, Any]`** *(14주차 신규)* | 이전 페이지 시작 시점의 상태로 되돌려 해당 질문 묶음부터 다시 답하게 한다. | 페이지 시작 시점 상태, 그 페이지 질문 | 복원된 `state` | 아니오 | 입력을 깊은 복사해 원본 불변, 기존 질문 재사용으로 LLM 재호출 없음(0토큰), `end_reason=None`·`user_requested_finish=False`로 초기화 |
+| **`submit_chat_answer(state: dict[str, Any], answer: str, question: dict[str, Any], audit_context: dict[str, Any] \| None = None) -> dict[str, Any]`** | 한 질문의 답변을 슬롯에 채우고 다음 질문을 정한다. | 상태, 답변, 질문, 분석 요약 | `state`, `finished`, `next_question` | 예 | 현재 질문 묶음을 모두 처리하면 LLM으로 다음 묶음 생성, 생성된 질문이 없으면 `end_reason="completed"` |
+| **`skip_chat_question(state: dict[str, Any], question: dict[str, Any], audit_context: dict[str, Any] \| None = None) -> dict[str, Any]`** | 질문 하나를 건너뛰고 상태를 갱신한다. | 상태, 질문, 분석 요약 | `state`, `finished`, `next_question` | 예 | 해당 슬롯을 `skipped_slots`로 이동, 묶음 소진 시 LLM으로 다음 묶음 생성, 없으면 `end_reason="completed"` |
+| **`skip_whole_chat(state: dict[str, Any], answers: dict[str, str] \| None = None, skipped_slots: list[str] \| None = None) -> dict[str, Any]`** | 현재 페이지의 입력을 반영한 뒤 대화 전체를 종료한다. | 상태, 현재 페이지 답변·스킵 | `state`, `finished=True` | 아니오 | `can_finish_now=True`, `user_requested_finish=True`, `end_reason="skipped"`, 현재 질문에 없는 문항·답변/스킵 동시 제출 → `ValueError` |
+| **`get_llm_summary_preview(audit_context: dict[str, Any] \| None) -> dict[str, Any]`** | LLM에 실제로 보낼 요약을 PII 없이 만든다. | 분석 결과 | `seat_leakage`, `duplicate_tags`, `billing_summary` | 아니오 | `None` → 빈 목록·빈 dict, `card_holder_pii` 키 재귀 제거, 화면 미리보기와 실제 전송 내용 동일 |
+| **`generate_final_report(state: dict[str, Any] \| None, audit_context: dict[str, Any] \| None) -> dict[str, Any]`** | 상태와 요약으로 최종 리포트를 생성한다. | 상태(없어도 됨), 분석 결과 | `FinalReport` (`summary`, `candidate_sets`) | 예 | 상태가 비면 기본 상태(C-01~C-04 미입력)로 잠정 추천, API·파싱 예외는 UI로 전달 |
+| **`get_token_usage() -> dict[str, Any]`** | 누적 토큰 사용량을 조회한다. | — | `calls`, `input_tokens`, `output_tokens`, `total_tokens`, `last` | 아니오 | 기록 없으면 0, `last=None` |
+| **`_call_with_retry(prompt: str, max_retries: int = 2) -> str`** | 일시 오류에 재시도하며 API를 호출한다. | 프롬프트 | 응답 원문 | 예 | `RateLimitError`·`APITimeoutError` → **최초 1회 + 1초 대기 후 1회 재시도**, 재실패 시 예외 전달 (SDK 자동 재시도는 `max_retries=0`) |
+| **`_call_and_parse_llm_response(prompt: str, schema: type) -> Any`** | 응답을 검증하고 실패 시 다시 요청한다. | 프롬프트, 형식 | 검증된 dict | 예 | 파싱 실패 → 1회 재요청, 또 실패 → `LLMResponseError(raw_response)` |
 
 ---
 
@@ -155,18 +161,39 @@ data/
 
 | 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **`load_billing_csv()`** | 결제 내역 CSV를 원본 문자열 DataFrame으로 읽는다. | 파일 경로 | DataFrame | 아니오 | 헤더만 있으면 빈 DataFrame |
-| **`load_saas_catalog()`** | 카탈로그 JSON을 읽고 필수 키를 검증한다. | 파일 경로 | catalog dict | 아니오 | 필수 키 누락 → 예외, `tools` 빈 목록 허용 |
-| **`mask_pii_data()`** | 카드 소유자 정보를 마스킹한다. | DataFrame | 마스킹된 DataFrame | 아니오 | PII 열이 없으면 그대로 |
-| **`clean_billing_csv()`** | 표기를 보정하고 잘못된 행을 제외한다. | DataFrame, 카탈로그 | `(정제 DataFrame, 경고 목록)` | 아니오 | 서비스명 별칭·부서명 표준화, 금액 기호 제거, 날짜·주기·음수 금액·중복 거래 제외 |
-| **`calculate_seat_leakage()`** | 서비스별 유휴 좌석과 낭비 금액을 계산한다. | 정제 DataFrame | `inactive_seats`, `wasted_spend` 목록 | 아니오 | 결측·음수·좌석 0 → 예외 |
-| **`detect_duplicate_tags()`** | 기능 태그를 공유하는 서비스 쌍을 찾는다. | 정제 DataFrame, 카탈로그 | 서비스 쌍·공통 태그 목록 | 아니오 | 카탈로그에 없는 서비스는 제외 |
-| **`build_prompt_template()`** | 목적별 프롬프트를 조립한다. | `"question"`/`"report"`, 상태, 요약 | 프롬프트 문자열 | 아니오 | 요약을 `<데이터>` 구분자로 감싸 인젝션 방어 |
-| **`call_llm_request()`** | Claude API를 호출하고 텍스트를 반환한다. | 프롬프트 | 응답 원문 | 예 | `USE_MOCK=true` → Mock 응답, 연결 5초·응답 60초 타임아웃 |
-| **`parse_and_validate_json()`** | 응답 JSON을 형식에 맞는지 검증한다. | 원문, 형식 | 검증된 dict | 아니오 | 필수 키 누락·형식 오류 → `ValueError` |
-| **`log_usage()`** | 호출별 토큰 사용량을 기록한다. | API 응답 | — | 아니오 | `USAGE_LOG`에 누적 (앱 재시작 시 초기화) |
+| **`load_billing_csv(file_path: str) -> pd.DataFrame`** | 결제 내역 CSV를 원본 문자열 DataFrame으로 읽는다. | 파일 경로 | 모든 값이 문자열인 DataFrame | 아니오 | 헤더만 있으면 빈 DataFrame, 파일 부재 → `FileNotFoundError`, 0바이트·인코딩·형식 오류 → `ValueError` |
+| **`load_saas_catalog(catalog_path: str) -> dict[str, Any]`** | 카탈로그 JSON을 읽고 필수 키를 검증한다. | 파일 경로 | `meta`·`tools`를 포함한 catalog dict | 아니오 | 파일 부재 → `FileNotFoundError`, 깨진 JSON·최상위/`meta`/`tools` 타입 오류·도구 필수 키 누락 → `ValueError`, `tools` 빈 목록 허용 |
+| **`load_static_json(file_path: str) -> str`** *(14주차 신규)* | 정적 JSON 파일(`slot_schema.json`)을 읽어 Prompt Caching용 문자열로 반환한다. | 파일 경로 | JSON 문자열 (`ensure_ascii=False`) | 아니오 | 경로가 `str`이 아님 → `TypeError`, 파일 부재 → `FileNotFoundError`, 깨진 JSON → `ValueError` |
+| **`mask_pii_data(df: pd.DataFrame) -> pd.DataFrame`** | 카드 소유자 정보를 `[REDACTED]`로 마스킹한다. | DataFrame | 마스킹된 사본 DataFrame | 아니오 | DataFrame이 아님 → `TypeError`, 빈 DataFrame → 사본 반환, PII 열이 없으면 그대로 |
+| **`clean_billing_csv(df: pd.DataFrame, catalog: dict[str, Any]) -> tuple[pd.DataFrame, list[dict]]`** | 표기를 보정하고 잘못된 행을 제외한다. | DataFrame, 카탈로그 | `(정제 DataFrame, 경고 목록)` | 아니오 | 서비스명 별칭·부서명 표준화, 금액 기호 제거, 날짜·주기·음수 금액·중복 거래 제외, 필수 열 누락 → `ValueError` |
+| **`calculate_seat_leakage(clean_df: pd.DataFrame) -> list[SeatLeakage]`** | 서비스별 유휴 좌석과 낭비 금액을 계산한다. | 정제 DataFrame | `[{service_name, inactive_seats, wasted_spend}, ...]` | 아니오 | 빈 DataFrame → `[]`, DataFrame이 아님 → `TypeError`, 필수 열 누락 → `KeyError`, 결측·음수·좌석 0·`active_users > seat_count` → `ValueError` |
+| **`detect_duplicate_tags(clean_df: pd.DataFrame, catalog: dict) -> list[DuplicatePair]`** | 기능 태그를 공유하는 서비스 쌍을 찾는다. | 정제 DataFrame, 카탈로그 | `[{tools, common_tags}, ...]` (`set` → 전송 전 `_to_json_safe`로 변환) | 아니오 | 빈 DataFrame·빈 카탈로그 → `[]`, 카탈로그에 없는 서비스는 제외, DataFrame이 아님 → `TypeError` |
+| **`build_prompt_template(purpose: PromptPurpose, state: ConversationState, extra_data: dict \| None = None) -> str`** | 목적별 지시문과 데이터를 조립한다. | `"question"`/`"context"`/`"report"`, 상태, 요약 | 프롬프트 문자열 (지시문 `<<<USER_DATA>>>` 데이터) | 아니오 | 허용 외 purpose → `ValueError`, 타입 오류·직렬화 불가 → `TypeError`, `context`/`report`에서 상태·요약 모두 비면 `ValueError`, `question_history`·`answer_history` 제외, 데이터는 `<데이터>` 구분자로 감싸 인젝션 방어 |
+| **`_split_system_and_user(prompt: str, slot_schema: str \| None) -> tuple[list[dict[str, Any]], str]`** *(14주차 신규)* | 프롬프트를 `system` 블록과 `user` 텍스트로 나눈다. | 프롬프트, 슬롯 스키마 문자열 | `(system 블록 목록, user 텍스트)` | 아니오 | `slot_schema`를 `system` 맨 앞에 두고 `cache_control: ephemeral` 적용, `slot_schema` 없으면 캐시 블록 생략, 구분자 없으면 전체를 `user`로 전송 |
+| **`call_llm_request(prompt: str, slot_schema: str) -> str`** | Claude API를 호출하고 텍스트를 반환한다. | 프롬프트, 슬롯 스키마 문자열 | 응답 원문 | 예 | `USE_MOCK=true` → Mock 응답, 연결 5초·응답 60초 타임아웃, SDK `max_retries=0`, 프롬프트가 `str`이 아니거나 `"출력 형식:"` 미포함 → `AssertionError` |
+| **`parse_and_validate_json(raw_response: str, schema: type[DTO]) -> DTO`** | 응답 JSON이 형식에 맞는지 검증한다. | 원문, DTO 형식 | 검증된 dict | 아니오 | 코드펜스 제거 후 파싱, 깨진 JSON·필수 키 누락·허용 외 키/값 → `ValueError`, 값 타입 오류·허용 외 DTO·JSON이 객체가 아님 → `TypeError` |
+| **`run_pipeline_from_data(raw_df: pd.DataFrame, catalog: dict[str, Any], schema: str, initial_state: ConversationState \| None = None) -> dict[str, Any]`** | 마스킹→정제→분석→요약→역질문·리포트 생성을 한 번에 실행한다 (테스트·배치용, 화면은 미사용). | 원본 DataFrame, 카탈로그, 슬롯 스키마, 초기 상태 | `meta`, `clean_data`, `warnings`, `summary`, `llm_questions`, `llm_report`, `schema` | 예 | `initial_state=None` → 기본 상태 사용, 입력 타입 불일치 → `TypeError`, 필수 열 누락·스키마 검증 실패 → `ValueError` |
+| **`log_usage(response) -> None`** | 호출별 토큰 사용량을 기록한다. | API 응답 | — | 아니오 | `USAGE_LOG`에 누적 (앱 재시작 시 초기화), 캐시 쓰기·읽기 토큰 로그 출력 |
 
-> **15주차 추가 예정**: 카탈로그 기반 조합별 월 비용·절감액 계산 함수, `billing_summary` 생성 함수, P1~P5 객관식 설문 처리 함수. 시그니처는 15주차 구현 후 이 표에 추가한다.
+#### Must 3 선설계: `core/quant_analysis.py` 카탈로그 가격·절감액 시뮬레이션 *(15주차 구현 예정, 12/05 팀 합의 A0 확정)*
+
+| 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **`simulate_cost_optimization(clean_df: pd.DataFrame, catalog: dict[str, Any], must_keep: list[str] \| None = None) -> dict[str, Any]`** | 현재 월 비용과, 기능 태그를 잃지 않는 도구 해지·교체 조합별 월 비용·절감액을 Python으로 계산한다. | 정제 DataFrame, SaaS 카탈로그, 유지 필수 도구 목록 | `current_monthly_cost_krw`, `candidate_tools`, `pricing_simulation` | 아니오 | 빈 DataFrame → `0`·빈 리스트, `must_keep` 도구는 해지·교체 대상에서 제외, 카탈로그 미등록 도구는 현재 비용 유지(해지·교체 대상에서 제외) |
+
+**반환 구조** (키 이름은 `core/template.py` report 지시문의 `candidate_tools`·`pricing_simulation`과 동일)
+
+| 키 | 타입 | 내부 키 | 설명 |
+| :--- | :--- | :--- | :--- |
+| `current_monthly_cost_krw` | `int` | — | 현재 구독 중인 전체 도구의 월 비용 합계 |
+| `candidate_tools` | `list[dict]` | `set_id: int`, `title: str`, `tools: list[str]`, `removed: list[str]` | 후보 조합 (최대 3개). `title`은 `"안정형"`(겹치는 태그는 `active_users`가 많은 도구 유지) / `"실속형"`(겹치는 태그는 월 비용이 낮은 도구 유지) |
+| `pricing_simulation` | `list[dict]` | `set_id: int`, `monthly_cost_krw: int`, `monthly_saving_krw: int` | `set_id`로 `candidate_tools`와 1:1 연결, `monthly_saving_krw = current_monthly_cost_krw - monthly_cost_krw` |
+
+**설계 원칙**
+- 조합 후에도 기존 도구들이 가진 **기능 태그(`category_tags`)가 하나도 사라지지 않아야** 후보로 인정한다.
+- `tools`·`removed`는 JSON 직렬화를 위해 `set`이 아닌 `list[str]`로 반환한다.
+- 수치는 Python이 전부 계산하고, LLM은 이 결과를 받아 근거·장단점 서술만 담당한다 (LLM의 수치 재계산 금지).
+- 단위 테스트 명세(정상 2·경계 1·예외 1)는 5-4 매핑표에 연결한다.
 
 ---
 
@@ -176,7 +203,7 @@ LLM 출력은 확률적 결과이므로 `core/schema.py`의 `TypedDict` 계약�
 
 | 출력 DTO | 필수 키 및 타입 계약 | 선택/확장 키 및 허용값 | 위반 시 방어 동작 |
 | :--- | :--- | :--- | :--- |
-| **`QuestionBatch`** | `round_number: int`<br>`questions: list[QuestionItem]`<br>`can_finish_now: bool` | 각 `QuestionItem`:<br>- `question: str`, `slot_id: str`, `category: str`<br>- `priority: Literal["required", "conditional", "optional"]`<br>- `options: NotRequired[list[str]]` *(14주차 객관식 확장; 비어 있으면 UI가 주관식 폴백)* | 마크다운 코드펜스 제거 후 `json.loads()` → 키/타입 불일치 시 `ValueError`/`TypeError` → `_call_and_parse_llm_response()`가 **1회 자동 재요청** → 재실패 시 `LLMResponseError(raw_response)` 전달 및 UI `다시 시도` 버튼 노출 |
+| **`QuestionBatch`** | `round_number: int`<br>`questions: list[QuestionItem]`<br>`can_finish_now: NotRequired[bool]` *(생략 가능)* | 각 `QuestionItem`:<br>- `question: str`, `slot_id: str`, `category: str`<br>- `priority: Literal["required", "conditional", "optional"]`<br>- `options: NotRequired[list[str]]` *(14주차 객관식 확장; 비어 있으면 UI가 주관식 폴백)* | 마크다운 코드펜스 제거 후 `json.loads()` → 키/타입 불일치 시 `ValueError`/`TypeError` → `_call_and_parse_llm_response()`가 **1회 자동 재요청** → 재실패 시 `LLMResponseError(raw_response)` 전달 및 UI `다시 시도` 버튼 노출 |
 | **`FinalReport`** | `summary: str`<br>`candidate_sets: list[dict]` | `candidate_sets[]` 항목:<br>- `set_id`, `title`, `fit_percent`, `monthly_cost_krw`, `monthly_saving_krw`, `matching_reasons`, `tradeoffs`, `recommendations`, `approval_summary`<br>- 미산출 수치(`null`) 허용 → UI에서 `"정보 없음"` 안전 표시 | 동일(코드펜스 방어 + 1회 자동 재요청 + 재실패 시 원문 보존 및 `다시 시도` 버튼). 외부 테스트는 실제 API 대신 Mock 응답(정상·깨진 JSON·스키마 위반)으로 비용 없이 검증 |
 
 ---
