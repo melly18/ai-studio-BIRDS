@@ -186,7 +186,7 @@ data/
 | 키 | 타입 | 내부 키 | 설명 |
 | :--- | :--- | :--- | :--- |
 | `current_monthly_cost_krw` | `int` | — | 현재 구독 중인 전체 도구의 월 비용 합계 |
-| `candidate_tools` | `list[dict]` | `set_id: int`, `title: str`, `tools: list[str]`, `removed: list[str]` | 후보 조합 (최대 3개). `title`은 `"안정형"`(겹치는 태그는 사용자가 많은 도구 유지) / `"실속형"`(겹치는 태그는 월 비용이 낮은 도구 유지) |
+| `candidate_tools` | `list[dict]` | `set_id: int`, `title: str`, `tools: list[str]`, `removed: list[str]` | 후보 조합 (최대 3개). `title`은 `"안정형"`(겹치는 태그는 `active_users`가 많은 도구 유지) / `"실속형"`(겹치는 태그는 월 비용이 낮은 도구 유지) |
 | `pricing_simulation` | `list[dict]` | `set_id: int`, `monthly_cost_krw: int`, `monthly_saving_krw: int` | `set_id`로 `candidate_tools`와 1:1 연결, `monthly_saving_krw = current_monthly_cost_krw - monthly_cost_krw` |
 
 **설계 원칙**
