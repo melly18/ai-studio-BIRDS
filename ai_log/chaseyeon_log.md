@@ -199,3 +199,16 @@
   2. `from turtle import st`가 남아 있으면 tkinter가 없는 Streamlit Cloud에서 앱이 import 단계에서 죽을 수 있음. 로컬 Mac에는 tkinter가 있어 테스트로는 드러나지 않는 문제라 직접 제거함.
 - **수정 보완 내역**: 리포트 지시문 규칙 추가, `turtle` import 제거를 각각 별도 커밋으로 분리함.
 - **검증 및 판단 메모**: 실제 API로 C-01·C-02·C-03·P1-S01·P3-S01 슬롯을 채운 상태에서 리포트 1회 생성(7,944토큰) → 문장 필드 전체에서 내부 코드 0건, "팀 규모는 6~20명", "월 총 지출은 약 2,874만 원"처럼 슬롯 이름과 billing_summary가 반영됨. 1회 결과라 재발 가능성은 남아 있어, 시연 중 다시 보이면 Python 후처리를 검토하기로 함. 푸시 전 머지된 main에서 `pytest` 77 passed, Streamlit AppTest로 앱 첫 화면 실행 시 예외 0건을 확인함.
+
+---
+
+## [2026-12-07] FINAL_DESIGN.md 3장 함수 명세 현행화 및 Must 3 선설계 반영 (담당: 차세연)
+- **대상 모듈**: docs/FINAL_DESIGN.md (3장) / **관련 커밋**: 1a08101 -> f349e70 ~ 83388f0
+- **초기 프롬프트(요지)**: FINAL_DESIGN.md의 3장을 실제 코드와 대조해 수정할 부분을 찾게 함. 수정을 5단계로 나눠 단계마다 수정 내용을 확인 후 반영해 커밋함.
+- **AI 생성 결과(요지)**: 코드의 시그니처·`raise`를 읽고 3-1·3-2를 실제 시그니처·예외로 채움. 14주차 신규 함수 6종과 Must 3 명세를 추가하고, 3-3 `can_finish_now`를 `NotRequired[bool]`로 수정함.
+- **발견한 문제(취약점·오류·품질)**:
+  1. `run_audit_from_df()`는 LLM 미호출인데 "예", `skip_chat_question()`은 LLM 호출인데 "아니오"로 적혀 있었음.
+  2. `get_ai_reply()`, `run_pipeline_from_data()` 명세 누락.
+  3. AI가 `parse_and_validate_json()`의 타입 오류를 `ValueError`로 잘못 적음(실제 `TypeError`).
+- **수정 보완 내역**: 코드를 다시 검토하게 하고 코드 기준으로 수정함.
+- **검증 및 판단 메모**: 예외 조건을 `raise` 구문과 대조하고, `def` 목록으로 누락 함수를 검출함. `pytest` 101 passed, 1 skipped. AI가 쓴 명세도 코드로 다시 검증해야 함을 확인함.
