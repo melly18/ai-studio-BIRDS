@@ -24,7 +24,7 @@
 
 ## [2026-11-15] Streamlit 백엔드 파사드(`backend.py`) 분리 및 상태 초기화 설계 (담당: 강규민)
 
-* **대상 모듈**: `backend.py`, `app.py` / **관련 커밋**: `c2b4590`
+* **대상 모듈**: `backend.py`, `app.py` / **관련 커밋**: `8331c85`
 * **초기 프롬프트(요지)**: 10주차 데이터 정제·분석 모듈을 Streamlit 앱에서 호출하려고 함. CSV 업로드 후 부서별 필터링, KPI 계산, 차트 데이터를 집계하는 UI 코드를 작성하라.
 * **AI 생성 결과(요지)**: `app.py` 내부에 pandas의 `df[df["department"] == ...]` 연산을 직접 삽입하고, 매 Rerun마다 `st.session_state.audit_result = None`으로 무조건 초기화하는 코드를 생성함.
 * **발견한 문제(취약점·오류·품질)**:
