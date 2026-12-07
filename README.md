@@ -1,6 +1,6 @@
 # 🦅 BIRDS: 스타트업 업무 프로세스 기반 SaaS 정밀 감사 및 추천 AI 솔루션
 
-> **AI 오케스트레이션 스튜디오 — 13주차 실제 Claude API 연동 · 보안 감사 · 실패 방어 · 라이브 배포 완료**
+> **AI 오케스트레이션 스튜디오 — 14주차 최종 상세 설계 문서(v2.0) 완료 · 실제 Claude API 연동 · 팝업 객관식 설문 · Prompt Caching 배포 중**
 
 * **공식 배포 URL (Streamlit Community Cloud)**: [https://birds-stackfit.streamlit.app/](https://birds-stackfit.streamlit.app/)
 * **핵심 검증 가설 (Lean Startup MVP)**:
@@ -8,7 +8,19 @@
 
 ---
 
-## 1. 앱 실행 방법 및 13주차 핵심 아키텍처
+## 📂 주차별 제출물 안내 (13~15주차)
+
+> ⚠️ **실행 코드 위치 안내**: `app.py`, `backend.py`, `core/`, `data/`, `tests/`, `requirements.txt`는 Streamlit Community Cloud 배포(`https://birds-stackfit.streamlit.app/`) 및 `pytest` 실행 경로 유지를 위해 저장소 루트에 위치합니다.
+
+| 주차 | 제출 폴더 | 주요 포함 산출물 |
+| :---: | :--- | :--- |
+| **13주차** | [`week13/`](./week13/) | 라이브 배포 링크, 실제 Claude API 연동 과정 기록·토큰 리포트(`WEEK13_PROCESS_REPORT.md`), 보안 최종 감사 9항목(`security_checklist.md`), 배포·보안 검증 캡처 |
+| **14주차** | [`week14/`](./week14/) *(원본 동기화: [`docs/FINAL_DESIGN.md`](./docs/FINAL_DESIGN.md))* | 최종 상세 설계 문서 v2.0(`FINAL_DESIGN.md`), 종합 시퀀스 플로우차트(`flowchart_final.png`), AI 과정 기록 링크 |
+| **15주차** | [`week15/`](./week15/) *(예정)* | 최종 MVP 배포 링크, `pytest` 일괄 통과 로그, E2E 교차 테스트 결과, 최종 보안 체크리스트 |
+
+---
+
+## 1. 앱 실행 방법 및 핵심 아키텍처 (13~14주차)
 
 ### 1-1. 로컬 및 배포 실행 방법
 ```bash
@@ -23,40 +35,40 @@ pip install -r requirements.txt
 # 3. Streamlit 대시보드 실행
 streamlit run app.py
 
-# 4. 단위·통합 테스트 실행 (USE_MOCK=true 기준 67 passed, 1 skipped)
+# 4. 단위·통합 테스트 실행 (USE_MOCK=true 기준 101 passed, 1 skipped / 수집 102건)
 pytest
 ```
-* **클라우드 배포 환경 설정**: Streamlit Community Cloud(`App settings → Secrets`)에 TOML 형식으로 `ANTHROPIC_API_KEY`와 `USE_MOCK = "false"`를 분리 등록하여, 코드와 저장소에 API 키를 포함하지 않고 실제 Claude API(`claude-haiku-5-5`) 연동 모드로 동작합니다.
+* **클라우드 배포 환경 설정**: Streamlit Community Cloud(`App settings → Secrets`)에 TOML 형식으로 `ANTHROPIC_API_KEY`와 `USE_MOCK = "false"`를 분리 등록하여, 코드와 저장소에 API 키를 포함하지 않고 실제 Claude API 연동 모드로 동작합니다.
 
 ### 1-2. UI-백엔드 분리, 상태 관리 및 실제 Claude API 연동
-* **계층 분리**: `app.py`에는 `pandas` 직접 가공 코드가 없으며, 모든 파일 로드·정제·필터링·KPI·차트·챗봇·리포트 호출은 파사드 모듈인 [`backend.py`](./backend.py)를 거쳐 [`core/`](./core/) 핵심 엔진에 위임합니다.
-* **상태 관리 (`st.session_state`)**: `st.session_state` 설계 키 10종(`audit_result`, `uploaded_file_id`, `detected_encoding`, `dept_filter`, `cycle_filter`, `chat_state`, `chat_history`, `chat_finished`, `chat_audit_context`, `confirm_chat_restart`)으로 Rerun 시 재연산 방지, 파일 교체 시 상태 초기화, AI 진단 대화 누적을 관리합니다.
-  * 상세 키 정리 표 및 데이터 흐름 구조도: [`docs/session_state_design.md`](./docs/session_state_design.md) / [`docs/state_flow_diagram.png`](./docs/state_flow_diagram.png)
-* **실제 Claude API 연동 및 최종 리포트 파이프라인 (13주차)**:
-  * `core/llm_utils.py`의 `call_llm_request()`가 `USE_MOCK` 환경변수에 따라 Mock과 실제 Anthropic Claude API(`LLM_MODEL`, 기본값 `claude-haiku-5-5`, `max_tokens=10000`, `thinking={"type": "disabled"}`)를 전환하며, `USAGE_LOG`와 `log_usage()`로 호출별 입출력 토큰을 누적 기록합니다.
-  * `backend.py`에 최종 리포트 파이프라인(`generate_final_report`), PII가 제거된 LLM 전송 요약 프리뷰(`get_llm_summary_preview`), 토큰 사용량 조회(`get_token_usage`)를 구현하고 단위 테스트([`tests/test_backend_report.py`](./tests/test_backend_report.py))를 추가했습니다.
-  * 실제 연동 환경(`USE_MOCK=false`)의 `AI와 진단하기` 탭에 `✅ 실제 Claude AI와 연동됩니다.` 배지가 표시되며, 외부 카탈로그(`candidate_tools`, `pricing_simulation` 등)가 미연결된 조건에서는 임의 도구를 생성하지 않고 후보 세트 생성을 보류하거나, 미산출 수치(`null`)를 `"정보 없음"`으로 안전하게 표시합니다.
-
-![BIRDS session_state 데이터 흐름 구조도](./docs/state_flow_diagram.png)
+* **계층 분리**: `app.py`에는 `pandas` 직접 가공 코드가 없으며, 모든 파일 로드·정제·필터링·KPI·차트·설문·리포트 호출은 파사드 모듈인 [`backend.py`](./backend.py)를 거쳐 [`core/`](./core/) 핵심 엔진(`data_processing`, `quant_analysis`, `template`, `llm_utils`, `schema`, `pipeline`)에 위임합니다.
+* **상태 관리 (`st.session_state`)**: `st.session_state` 전체 키 26종과 역질문 팝업 동적 키 6종으로 Rerun 시 CSV 재분석·LLM 재호출 방지, 파일 교체 시 상태 초기화, 팝업 설문 페이지·되돌리기 상태를 관리합니다.
+  * 최신 종합 시퀀스 플로우차트 및 전체 키 명세: [`docs/FINAL_DESIGN.md` (4장)](./docs/FINAL_DESIGN.md) / [`docs/flowchart_final.png`](./docs/flowchart_final.png)
+* **실제 Claude API 연동 및 14주차 토큰·UX 고도화**:
+  * **1라운드 0토큰 업무 선택 + 팝업(`@st.dialog`) 객관식 설문**: 주 업무(P1~P5) 선택까지 LLM을 호출하지 않고, 이후 미응답 슬롯에 대해 페이지당 최대 5문항 객관식(`options` + 기타 직접 입력)과 이전 페이지 되돌리기(0토큰)를 지원합니다.
+  * **Prompt Caching 및 초압축 요약**: `data/slot_schema.json`을 `system` 첫 블록에 배치해 `cache_control: ephemeral`을 적용(2회차 이후 약 6,790~6,803토큰 캐시 적중)하고, `<<<USER_DATA>>>` 구분자로 지시문과 데이터를 분리하며 부서별 초압축 비용 요약(`billing_summary`)을 전달합니다.
+  * **PII 미전송 보장**: `get_llm_summary_preview()`가 원시 CSV 행과 `card_holder_pii`를 재귀 제거하며, 화면 하단 미리보기와 실제 LLM 전송 데이터가 100% 일치합니다.
 
 ### 1-3. 방어적 UX 및 장애 대응 현황
 1. **업로드 전 가이드 및 중단(`st.info` + `st.stop`)**: 미업로드 시 필수 열 9종 안내 표와 가상 템플릿 CSV 다운로드 버튼을 표시하고 실행을 대기합니다.
 2. **한글 인코딩 자동 복구(`st.warning`)**: UTF-8 실패 시 `seek(0)` 후 CP949로 재시도하며, CP949로 읽은 경우 Rerun 이후에도 경고 배너를 유지합니다.
-3. **손상·필수 열 누락·0행 CSV 방어(`st.error` + `st.stop`)**: 빈 파일, 0행 CSV(`data/test_data/test_empty_rows.csv`), 파싱 오류, 필수 컬럼 누락(`ValueError`/`KeyError`), 카탈로그 누락(`FileNotFoundError`) 시 상태를 초기화하고 원인 안내 후 안전하게 중단합니다.
+3. **손상·필수 열 누락·0행·10만 행 초과 CSV 방어(`st.error` + `st.stop`)**: 빈 파일, 0행 CSV(`data/test_data/test_empty_rows.csv`), 10만 행 초과(`app.py`), 파싱 오류, 필수 컬럼 누락(`ValueError`/`KeyError`), 카탈로그 누락(`FileNotFoundError`) 시 상태를 초기화하고 원인 안내 후 안전하게 중단합니다.
 4. **LLM 네트워크 단절·응답 지연·파싱 실패 방어 (`core/llm_utils.py`, `backend.py`)**:
    * `anthropic.Anthropic(timeout=anthropic.Timeout(60.0, connect=5.0), max_retries=0)`으로 연결 제한 5초·응답 대기 60초를 적용하고 SDK 중복 재시도를 비활성화했습니다.
-   * 재시도는 `backend.py`의 `_call_with_retry` 한 곳으로 일원화(최대 2회 시도, 지수 백오프)하여, 요청 전 단절 시 약 5초 이내·요청 중 단절 또는 지연 시 최대 60초 대기 후 빨간 Traceback 없이 안내 메시지와 `다시 시도` 버튼을 제공합니다.
+   * `_call_with_retry()`는 `RateLimitError`·`APITimeoutError` 발생 시 **최초 1회 + 1초 대기 후 1회 재시도(`max_retries=2`)**를 수행하며, JSON 파싱·스키마 위반 시 1회 자동 재요청 후에도 실패하면 원문을 보존하고 Traceback 없이 안내 메시지와 `다시 시도` 버튼을 제공합니다.
 
 ---
 
-## 2. 13주차 보안 감사 · 과정 기록 및 증빙
+## 2. 14주차 최종 상세 설계 문서 & 13주차 보안 감사·증빙
 
-* **13주차 과정 기록 · 토큰 사용 리포트 · 한계 정리**: [`docs/WEEK13_PROCESS_REPORT.md`](./docs/WEEK13_PROCESS_REPORT.md)
-* **통합 보안 점검표 (5~13주차, 13주차 보안 감사 9항목 완료)**: [`security_checklist.md`](./security_checklist.md)
+* **14주차 최종 상세 설계 문서 (v2.0)**: [`docs/FINAL_DESIGN.md`](./docs/FINAL_DESIGN.md) (동기화 사본: [`week14/FINAL_DESIGN.md`](./week14/FINAL_DESIGN.md))
+  * 1장 문제 정의서·V1→V2 변경 이력·스코프 락 / 2장 3계층 모듈 분해도·정보 은닉 표 / 3장 Must 전 함수 시그니처·Must 3 선설계·JSON 스키마 계약 / 4장 종합 시퀀스 플로우차트(`flowchart_final.png`)·`session_state` 키 표 / 5장 E2E·회귀·실패 방어 시나리오 및 `pytest` 102건 매핑표 / 부록(15주차 역할·Plan B·보안·12/03 대면 리뷰 반영)
+* **13주차 과정 기록 · 토큰 사용 리포트 · 한계 정리**: [`docs/WEEK13_PROCESS_REPORT.md`](./docs/WEEK13_PROCESS_REPORT.md) (`week13/` 동기화)
+* **통합 보안 점검표 (5~13주차, 13주차 보안 감사 9항목 완료)**: [`security_checklist.md`](./security_checklist.md) (`week13/` 동기화)
 * **13주차 증빙 스크린샷 (`screenshots/week13/`, 총 12건)**:
   * **Git 전체 히스토리 보안 검사 (팀원 5명 전원)**: `git_security_gyumin.png`, `git_security_hyungwuk.png`, `git_security_jiwoo.png`, `git_security_seoyeon.png`, `git_security_seyeon.png`
     * `"sk-ant"` 검색 시 검출된 커밋 `0e08c6f` 1건은 [`ai_log/gyumin_log.md`](./ai_log/gyumin_log.md)에 기록된 검사 명령어 문자열(`-S "sk-ant"`)로, 실제 API 키 노출에 해당하지 않습니다.
-  * **실제 Claude 연동 및 PII 미전송 검증**: [`screenshots/week13/live_pii_check.png`](./screenshots/week13/live_pii_check.png) — 하단 `🔒 LLM 전송 데이터 미리보기 (보안·디버깅)`을 통해 원시 CSV 행과 `card_holder_pii`가 제거되고 집계 요약(`seat_leakage`, `duplicate_tags`)만 전송됨을 확인했습니다.
+  * **실제 Claude 연동 및 PII 미전송 검증**: [`screenshots/week13/live_pii_check.png`](./screenshots/week13/live_pii_check.png) — 하단 `🔒 LLM 전송 데이터 미리보기 (보안·디버깅)`을 통해 원시 CSV 행과 `card_holder_pii`가 제거되고 집계 요약만 전송됨을 확인했습니다.
   * **입력 검증·실패 방어 실테스트 (6건)**:
     * 배포 URL 입력 검증: `deploy_fail_missing_col.png`, `deploy_fail_empty_rows.png`
     * 로컬 API·네트워크 단절 및 재연결 복구: `local_fail_api_error.png`, `local_fail_wifi_off.png`, `local_fail_wifi_drop_midcall.png`, `local_fail_wifi_reconnect.png`
@@ -66,22 +78,22 @@ pytest
 ## 3. 과제 산출물 및 팀원별 기여 내역
 
 * **대시보드 메인 UI / 백엔드 파사드**: [`app.py`](./app.py), [`backend.py`](./backend.py)
-* **핵심 엔진 모듈 (`core/`)**: [`data_processing.py`](./core/data_processing.py), [`quant_analysis.py`](./core/quant_analysis.py), [`llm_utils.py`](./core/llm_utils.py), [`pipeline.py`](./core/pipeline.py), [`schema.py`](./core/schema.py), [`template.py`](./core/template.py)
-* **13주차 과정 기록·토큰 리포트**: [`docs/WEEK13_PROCESS_REPORT.md`](./docs/WEEK13_PROCESS_REPORT.md)
+* **핵심 엔진 모듈 (`core/`)**: [`data_processing.py`](./core/data_processing.py), [`quant_analysis.py`](./core/quant_analysis.py), [`template.py`](./core/template.py), [`llm_utils.py`](./core/llm_utils.py), [`schema.py`](./core/schema.py), [`pipeline.py`](./core/pipeline.py)
+* **14주차 최종 상세 설계 문서 & 플로우차트**: [`docs/FINAL_DESIGN.md`](./docs/FINAL_DESIGN.md), [`docs/flowchart_final.png`](./docs/flowchart_final.png), [`week14/`](./week14/)
+* **13주차 과정 기록·토큰 리포트**: [`docs/WEEK13_PROCESS_REPORT.md`](./docs/WEEK13_PROCESS_REPORT.md), [`week13/`](./week13/)
 * **AI 통제·과정 기록 아카이브**: [`ai_log/`](./ai_log/) ([강규민](./ai_log/gyumin_log.md), [차세연](./ai_log/chaseyeon_log.md), [박지우](./ai_log/jiwoo_log.md), [김서연](./ai_log/seoyeon_log.md), [장형욱](./ai_log/hyungwuk_log.md))
 * **통합 보안 점검표 및 13주차 증빙**: [`security_checklist.md`](./security_checklist.md), [`screenshots/week13/`](./screenshots/week13/)
 * **교차 테스트 피드백 반영 리포트 (12주차)**: [`FEEDBACK_LOG.md`](./FEEDBACK_LOG.md)
-* **`st.session_state` 키 정리 표 및 데이터 흐름 구조도**: [`docs/session_state_design.md`](./docs/session_state_design.md), [`docs/state_flow_diagram.png`](./docs/state_flow_diagram.png)
-* **팀 표준 스키마 및 프로세스·Slot 정의서**: [`docs/schema.md`](./docs/schema.md), [`data/slot_schema.json`](./data/slot_schema.json)
+* **`st.session_state` 초기 설계 및 팀 표준 스키마**: [`docs/session_state_design.md`](./docs/session_state_design.md), [`docs/schema.md`](./docs/schema.md), [`data/slot_schema.json`](./data/slot_schema.json)
 * **테스트 및 검증 기록**: [`tests/`](./tests/), [`docs/pytest_result.log`](./docs/pytest_result.log), [`result_captures/`](./result_captures/)
 
-| 담당자 | 10~11주차 핵심 역할 | 12주차 피드백 반영 · 상태 관리 · 배포 기여 | 13주차 실제 API 연동 · 보안 · 검증 기여 |
+| 담당자 | 10~12주차 핵심 기여 | 13주차 실제 API 연동 · 보안 · 검증 기여 | 14주차 고도화 · 최종 설계 문서(v2.0) 기여 |
 | :--- | :--- | :--- | :--- |
-| **강규민** | `pipeline.py` 통합, `backend.py` 파사드·상태 초기화 골격 | 피드백 3단계 분류·가설 정의, `session_state` 키 표·구조도 제작, `README.md` 통합 및 최종 제출 | Streamlit Cloud `Secrets` 설정 및 실제 Claude 연동 전환, 배포 URL E2E·PII 미전송 검증(`live_pii_check.png`), `git log` 보안 검사, `README.md` 최종 갱신 및 제출 |
-| **차세연** | `docs/schema.md` 정립, 업로더·인코딩·오입력 방어 | `requirements.txt` 정리, 파일 교체 상태 리셋, 필수 열 9종 표·템플릿 다운로드, CP949 경고 및 테스트 추가, 피드백 2번 교차 검증 | 배포·로컬 입력 검증 및 실패 방어 실테스트(캡처 6건, `test_empty_rows.csv`), `core/llm_utils.py`·`backend.py` 타임아웃(연결 5초/응답 60초)·재시도 일원화(최대 2회), `git log` 보안 검사 및 `0e08c6f` 소명 확인 |
-| **박지우** | `clean_billing_csv` 정제 모듈, 사이드바 필터·KPI | 부서명 표기 통일(`normalize_department`), KPI·결제 주기 `help` 툴팁 용어·산출 기준 보강, 10주차 3조 코드 리뷰 보완, `FEEDBACK_LOG.md` 작성 | `backend.py` 최종 리포트 파이프라인·PII 제거 전송 프리뷰·토큰 usage 헬퍼 및 `tests/test_backend_report.py` 구현, `docs/WEEK13_PROCESS_REPORT.md` 과정 기록·토큰 리포트 작성, `git log` 보안 검사 |
-| **김서연** | `llm_utils.py` Mock LLM·검증, 차트·상세 표 UI | 차트 정렬 기준 안내, 표 한글 컬럼명 매핑, 패턴 ③ Mock 챗봇 UI·백엔드 상태 연동 및 Mock 질문 8종 확장 | `core/llm_utils.py` Mock 분기 순서 수정(`e125949`), 최종 리포트 카드·LLM 전송 데이터 미리보기 UI(`3bea7bd`→`a811069`), LLM 호출 예외별 안내·재시도 UX(`333b55b`→`3b7df88`), 토큰 실측 기록 및 `git log` 보안 검사 |
-| **장형욱** | `quant_analysis.py`, 통합 테스트·보안 점검 | 배포 URL 정상/오입력 실테스트 및 12주차 배포 보안 감사(`security_checklist.md` 갱신) | Streamlit Community Cloud 배포 세팅, `git log` 보안 검사 및 13주차 보안 감사 체크리스트(`security_checklist.md`) 갱신 |
+| **강규민** | `pipeline.py` 통합, `backend.py` 파사드 골격, 피드백 3단계 분류·`session_state` 초안·`README.md` 통합 | Streamlit Cloud `Secrets` 설정·실제 Claude 전환, 배포 E2E·PII 미전송 검증(`live_pii_check.png`), `git log` 보안 검사 | 14주차 릴레이 총괄 및 C1·C2 PR 검수·머지, `FINAL_DESIGN.md` 1장·4장·부록(12/03 Sign-off 반영) 최종 병합, 루트 `week13/14/15/` 제출 폴더 및 `README.md` 정비 |
+| **차세연** | `docs/schema.md`, 업로더·인코딩·오입력 방어, 파일 교체 리셋·필수 열 9종 표·CP949 경고 | 배포·로컬 실패 방어 실테스트(캡처 6건, `test_empty_rows.csv`), 타임아웃(5초/60초)·재시도 일원화(`max_retries=2`), `git log` 보안 검사 | `options` 스키마·프롬프트·`<<<USER_DATA>>>` system/user 분리·`billing_summary` 초압축·리포트 내부 코드 노출 방지 구현, `FINAL_DESIGN.md` 3장 함수 명세·Must 3 선설계 현행화(C1) |
+| **박지우** | `clean_billing_csv` 정제, 부서명 통일(`normalize_department`), 사이드바 필터·KPI·`help` 툴팁, `FEEDBACK_LOG.md` | `backend.py` 최종 리포트·PII 제거 프리뷰·토큰 usage 헬퍼(`test_backend_report.py`), `WEEK13_PROCESS_REPORT.md` 작성, `git log` 보안 검사 | `FINAL_DESIGN.md` 2장 모듈 분해도(`template.py`·정보 은닉 표)·5장 통합/회귀 테스트 및 `pytest` 102건 매핑표·`demo_birds_45.csv` 실측 검증 반영(C2) |
+| **김서연** | `llm_utils.py` Mock·검증, 차트·한글 컬럼명 표, Mock 챗봇 UI·상태 연동 | Mock 분기 순서 수정, 최종 리포트 카드·LLM 전송 미리보기 UI, 예외별 안내·재시도 UX, 토큰 실측·`git log` 보안 검사 | `@st.dialog` 팝업 객관식 설문·되돌리기 UI 구현 및 챗봇 테스트 24건 추가(`pytest 101건`), `main` PR 승인 보호 규칙 설정, 종합 시퀀스 플로우차트(`flowchart_final.png`)·`session_state` 전체 키 표 작성(B2) |
+| **장형욱** | `quant_analysis.py`, 통합 테스트·배포 보안 감사(`security_checklist.md`) | Streamlit Community Cloud 배포 세팅, `git log` 보안 검사 및 13주차 보안 감사 체크리스트 9항목 갱신 | `slot_schema.json` Prompt Caching 적용, Must 3 `simulate_cost_optimization()` 카탈로그 가격·절감액 시뮬레이션 선설계 및 단위 테스트 케이스 초안 작성(B1) |
 
 ---
 
