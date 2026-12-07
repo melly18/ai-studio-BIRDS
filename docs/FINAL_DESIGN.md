@@ -77,22 +77,28 @@ BIRDS는 **화면(`app.py`) → 연결 창구(`backend.py`) → 코어(`core/`)*
 
 ```text
 app.py (Streamlit 화면)
-  │  업로드·탭·챗봇·리포트 화면, 실패 시 안내·재시도 버튼
+  │  업로드·탭·팝업 객관식 설문(@st.dialog)·리포트 화면, 실패 시 안내·재시도 버튼
   ▼
 backend.py (화면 ↔ 코어 연결 창구)
-  │  CSV 로드·감사 실행·챗봇 상태·리포트·재시도·PII 제거
+  │  CSV 로드·감사 실행·billing_summary 생성·설문 페이지 상태·리포트·재시도·PII 제거
   ▼
 core/
-  ├─ data_processing.py   CSV·카탈로그 로드, PII 마스킹, 정제
-  ├─ quant_analysis.py    유휴 좌석 누수, 기능 중복 탐지
-  ├─ llm_utils.py         프롬프트 생성, Claude API 호출, JSON 검증, 토큰 기록
+  ├─ data_processing.py   CSV·카탈로그·slot_schema 로드, PII 마스킹, 정제
+  ├─ quant_analysis.py    유휴 좌석 누수, 기능 중복 탐지 (15주차: 가격·절감액 시뮬레이션)
+  ├─ template.py          목적별 LLM 지시문 (question · context · report)
+  ├─ llm_utils.py         프롬프트 조립, Claude API 호출(Prompt Caching), JSON 검증, 토큰 기록
   ├─ schema.py            LLM 입출력 형식 (QuestionBatch, FinalReport 등)
   └─ pipeline.py          코어 전체를 한 번에 실행 (테스트·배치용)
 data/
-  ├─ payment_history_raw_100_sample.csv   시연·테스트용 결제 내역
+  ├─ payment_history_raw_100_sample.csv   테스트용 결제 내역 100행
   ├─ saas_catalog_30_sample.json          SaaS 카탈로그 30종 (기능 태그·별칭)
-  └─ slot_schema.json                     챗봇 질문 슬롯 정의 (C-01~, P1~P5)
+  ├─ slot_schema.json                     설문 슬롯 정의 (C-01~, P1~P5), Prompt Caching 대상
+  └─ test_data/                           예외 검증용 CSV (CP949·빈 행·열 누락)
+demo_birds_45.csv                         최종 시연용 결제 내역
+tests/                                    pytest 9개 파일 (5-4 매핑표)
 ```
+
+> `core/template.py`는 지시문 문구만 담고, `llm_utils.build_prompt_template()`이 이를 불러와 데이터와 `<<<USER_DATA>>>` 구분자로 조립한다. 문구 수정이 호출 코드에 영향을 주지 않도록 분리했다.
 
 ---
 
@@ -100,13 +106,29 @@ data/
 
 | 모듈 | 책임 | 입력 → 출력 | 하지 않는 일 | 현재 상태 |
 | :--- | :--- | :--- | :--- | :---: |
-| **`app.py`** | 업로드·탭·챗봇·리포트 화면, 예외별 안내·`다시 시도` 버튼 | 사용자 조작 → 화면 | 계산, LLM 직접 호출 | 13주차 완료 |
-| **`backend.py`** | 화면이 부르는 함수 모음, 재시도·파싱 재요청, PII 제거 | DataFrame·챗봇 상태 → 화면용 dict | 화면 그리기 | 13주차 완료 |
-| **`data_processing.py`** | 인코딩 복구 후 정제, 표기 보정, PII 마스킹 | 원본 DataFrame·카탈로그 → 정제 DataFrame·경고 목록 | 분석, LLM | 13주차 완료 |
-| **`quant_analysis.py`** | 유휴 좌석·기능 중복 계산 (수치는 전부 Python) | 정제 DataFrame → `seat_leakage`, `duplicate_tags` | LLM | 13주차 완료<br>→ **15주차** 카탈로그 기반 비용·절감액 계산 추가 |
-| **`llm_utils.py`** | 프롬프트 조립, API 호출, 응답 검증, 토큰 기록 | 상태·요약 데이터 → 검증된 dict | 수치 계산 | 13주차 완료<br>→ **15주차** Prompt Caching, `billing_summary` 전송 |
-| **`schema.py`** | LLM 응답 형식 정의 | — | — | 13주차 완료<br>→ **15주차** `QuestionBatch`에 `options` 추가 |
+| **`app.py`** | 업로드·탭·팝업 객관식 설문·리포트 화면, 예외별 안내·`다시 시도` 버튼 | 사용자 조작 → 화면 | 계산, LLM 직접 호출 | **14주차 완료** (팝업 객관식 설문, 이전 답변 되돌리기, 전체 스킵) |
+| **`backend.py`** | 화면이 부르는 함수 모음, 설문 페이지 상태 관리, 재시도·파싱 재요청, PII 제거 | DataFrame·설문 상태 → 화면용 dict | 화면 그리기 | **14주차 완료** (설문 페이지 함수 3종, `billing_summary`) |
+| **`data_processing.py`** | 인코딩 복구 후 정제, 표기 보정, PII 마스킹, 정적 JSON 로드 | 원본 DataFrame·카탈로그 → 정제 DataFrame·경고 목록 | 분석, LLM | **14주차 완료** (`load_static_json`) |
+| **`quant_analysis.py`** | 유휴 좌석·기능 중복 계산 (수치는 전부 Python) | 정제 DataFrame → `seat_leakage`, `duplicate_tags` | LLM | 13주차 완료<br>→ **15주차** Must 3 `simulate_cost_optimization` 추가 |
+| **`template.py`** | 목적별 LLM 지시문 문구 보관 | — → 지시문 문자열 | 데이터 조립, API 호출 | **14주차 완료** (객관식 `options` 지시, 내부 코드 노출 금지)<br>→ **15주차** `summary` 개조식 지시 |
+| **`llm_utils.py`** | 프롬프트 조립, API 호출, 응답 검증, 토큰 기록 | 상태·요약 데이터 → 검증된 dict | 수치 계산 | **14주차 완료** (Prompt Caching, `billing_summary` 전송) |
+| **`schema.py`** | LLM 응답 형식 정의 | — | — | **14주차 완료** (`QuestionItem.options`, `can_finish_now` 생략 허용) |
 | **`pipeline.py`** | 코어 단계를 순서대로 실행 | CSV·카탈로그 → 전체 결과 dict | 화면 | 13주차 완료 |
+
+#### 모듈별 아는 것 / 모르는 것 (정보 은닉)
+
+각 모듈이 다루는 정보(아는 것)와, 설계상 일부러 접근하지 않는 정보(모르는 것)를 1줄로 정리한다. 한 모듈을 고쳐도 다른 모듈이 깨지지 않고, 원본 데이터·PII가 LLM까지 흘러가지 않음을 모듈 단위로 보장한다.
+
+| 모듈 | 아는 것 | 모르는 것 |
+| :--- | :--- | :--- |
+| **`app.py`** | 화면 상태(`st.session_state`)와 사용자 조작 | 계산식, 프롬프트 문구, API 키 |
+| **`backend.py`** | 어떤 코어 함수를 어떤 순서로 부를지, 설문 페이지 상태 | 화면 배치, 프롬프트 문구 |
+| **`data_processing.py`** | 결제 CSV 열 규칙, 표기 보정·마스킹 규칙 | 분석 결과, LLM 존재 |
+| **`quant_analysis.py`** | 좌석·비용·기능 태그 계산 규칙 | LLM 존재, 화면 |
+| **`template.py`** | 목적별 지시문 문구 | 실제 데이터 값, API 호출 방법 |
+| **`llm_utils.py`** | 프롬프트 조립·API 호출·응답 검증 방법 | 원본 결제 행, `card_holder_pii` (압축 요약만 받음) |
+| **`schema.py`** | LLM 입출력 키·타입 계약 | 계약을 채우는 방법 |
+| **`pipeline.py`** | 코어 단계 실행 순서 | 화면, 세션 상태 |
 
 ---
 
@@ -116,14 +138,14 @@ data/
 | :---: | :--- | :--- | :---: | :---: |
 | **1** | CSV 업로드·인코딩 복구 (UTF-8 → CP949), 빈 파일·10만 행 초과 차단 | `backend.load_csv_with_encoding`, `app.py` | — | 13주차 완료 |
 | **2** | PII 마스킹·정제 (부서명·서비스명·금액·주기 보정) | `dp.mask_pii_data`, `dp.clean_billing_csv` | — | 13주차 완료 |
-| **3** | 유휴 좌석·기능 중복 분석 | `qa.calculate_seat_leakage`, `qa.detect_duplicate_tags` | — | 13주차 완료 |
-| **4** | 역질문 생성 (C-01~C-04) | `backend.run_audit_from_df` | 1회 | 13주차 완료 (텍스트 답변)<br>→ **15주차** P1~P5 고정 객관식(0토큰) + 팝업 객관식 설문 |
-| **5** | 답변·건너뛰기로 상태 갱신 | `backend.submit_chat_answer`, `skip_chat_question`, `skip_whole_chat` | 0회* | 13주차 완료 |
-| **6** | 최종 리포트 (요약 + 추천 조합) | `backend.generate_final_report` | 1회 | 13주차 완료 (수치는 "정보 없음")<br>→ **15주차** 카탈로그 비용·절감액 연결 |
+| **3** | 유휴 좌석·기능 중복 분석, 부서별 비용 압축 요약 | `qa.calculate_seat_leakage`, `qa.detect_duplicate_tags`, `backend._build_billing_summary` (`run_audit_from_df`가 실행) | — | 13주차 완료<br>**14주차 완료** (`billing_summary`) |
+| **4** | 주 업무 선택(P1~P5 고정 객관식) 후 맞춤 객관식 질문 1페이지 생성 | `backend.initialize_chat`, `generate_chat_question_page` | 1회* | **14주차 완료** (업무 선택 0토큰 + 팝업 객관식 설문) |
+| **5** | 페이지별 답변·스킵 제출, 이전 페이지 되돌리기, 전체 스킵 | `backend.submit_chat_page`, `rewind_chat_to_page`, `skip_whole_chat` | 페이지당 1회* | **14주차 완료** |
+| **6** | 최종 리포트 (요약 + 추천 조합) | `backend.generate_final_report` | 1회 | 13주차 완료 (수치는 "정보 없음")<br>→ **15주차** Must 3 가격·절감액 연결, `summary` 개조식 |
 
-\* 기본 질문 4개를 모두 처리하면 추가 호출 없이 리포트 단계로 넘어간다.
+\* 4단계의 업무 선택 팝업은 LLM을 부르지 않는다(0토큰). 남은 슬롯이 없으면 질문 생성을 건너뛰고(0회), 되돌리기는 이미 받은 질문을 재사용하며, 전체 스킵은 호출 없이 종료한다. `run_audit_from_df`는 LLM을 호출하지 않는다.
 
-> LLM에는 3단계 요약(`seat_leakage`, `duplicate_tags`)만 보내고, `card_holder_pii`는 `_strip_pii`로 한 번 더 제거한다. 화면의 "LLM 전송 데이터" 미리보기와 실제 전송 내용은 같은 함수(`get_llm_summary_preview`)로 만든다.
+> LLM에는 3단계 압축 요약(`seat_leakage`, `duplicate_tags`, `billing_summary`)만 보내고, `card_holder_pii`는 `_strip_pii`로 한 번 더 제거한다. `slot_schema.json`은 `system` 블록 맨 앞에 두어 Prompt Caching으로 재사용한다. 화면의 "LLM 전송 데이터" 미리보기와 실제 전송 내용은 같은 함수(`get_llm_summary_preview`)로 만든다.
 
 ---
 
@@ -263,18 +285,42 @@ LLM 출력은 확률적 결과이므로 `core/schema.py`의 `TypedDict` 계약�
 
 ## 5장. 통합 테스트 시나리오
 
-6단계 정상 흐름과 실패 방어 7건을 정리한다. 정상 흐름은 저장소의 `data/payment_history_raw_100_sample.csv` 기준이다.
+정상 흐름 E2E 2건(샘플 100행 6단계, 최종 시연 데이터), 회귀 시나리오 5건(12주차 교차 테스트 피드백 4건 + 인코딩 1건), 실패 방어 8건을 정리한다. 수치는 모두 12/07 `main`(`27d4111`) 코드를 `USE_MOCK=true`로 실행해 확인한 값이다.
 
 ### 5-1. 정상 흐름 (E2E)
 
-| # | 단계 | 입력 | 기대 결과 | 확인 방법 |
+**E2E-1. 샘플 데이터 6단계** (`data/payment_history_raw_100_sample.csv`)
+
+| # | 단계 | 입력·조작 | 기대 결과 | 확인 방법 |
 | :---: | :--- | :--- | :--- | :--- |
 | **1** | 업로드 | 샘플 CSV 100행 | 유효 80건, 경고 50건 (보정 30·제외 20) | 화면 요약 수치 |
-| **2** | 정제·마스킹 | — | `card_holder_pii` 마스킹 | 정제 데이터 탭 |
-| **3** | 정량 분석 | — | 월 약 2,875만 원, 유휴 488석·약 1,242만 원, 중복 83쌍 | 차트 탭 |
-| **4** | 역질문 | — | C-01~C-04 질문 4개 | AI 진단 탭 |
-| **5** | 답변 | 답변 4개 | 추가 호출 없이 완료 | "모든 질문에 답변" 메시지 |
-| **6** | 리포트 | 버튼 클릭 | 요약 + 추천 조합 카드 | 리포트 화면, 토큰 로그 2회 |
+| **2** | 정제·마스킹 | — | `card_holder_pii` 마스킹, 부서명 표준화 | 정제 데이터 탭 (한글 컬럼명) |
+| **3** | 정량 분석 | — | 월 약 2,875만 원, 유휴 488석·약 1,242만 원, 중복 83쌍 | KPI·차트 탭 |
+| **4** | 주 업무 선택 → 질문 생성 | `진단 시작하기` → 팝업에서 주 업무(예: 개발·문서/PM) 선택 → `다음 단계` | 업무 선택까지 LLM 호출 0회, 이후 객관식 질문 1페이지(최대 5문항, 선택지 + 기타 직접 입력) 표시 | 팝업 화면, 토큰 로그 1회 |
+| **5** | 설문 답변·스킵 | 페이지마다 선택지 고르기 또는 문항 스킵 → 제출, `이전 답변 보러 가기`로 되돌리기 | 남은 슬롯이 있으면 다음 페이지 생성, 없으면 추가 호출 없이 완료 메시지, 되돌리기는 0토큰 | "모든 질문에 답변하거나 스킵했습니다" 메시지 |
+| **6** | 리포트 | `분석 결과 보러가기` 클릭 | 요약 + 추천 조합 카드, 미산출 수치는 "정보 없음" | 리포트 화면, 토큰 로그 = 질문 페이지 수 + 1회 |
+
+**E2E-2. 최종 시연 데이터** (`demo_birds_45.csv`, 12/22 발표 라이브 시연용)
+
+| # | 단계 | 입력·조작 | 기대 결과 | 확인 방법 |
+| :---: | :--- | :--- | :--- | :--- |
+| **1** | 업로드·정제 | 시연 CSV 30행 (UTF-8) | 유효 **28건**, 경고 **6건** (보정 4·제외 2) | 화면 요약 수치 |
+| **2** | KPI | 필터 `전체` | 월 총비용 **476만 7천 원**, 유휴 좌석 **67석**, 월 낭비 추정 **140만 2천 원** | KPI 카드 |
+| **3** | 설문·리포트 | E2E-1의 4~6단계와 같은 조작 | 오류 없이 리포트 생성, LLM 전송 미리보기에 PII 없음 | 리포트 화면, 전송 데이터 미리보기 |
+
+#### 5-1-1. 회귀 시나리오 (12주차 교차 테스트 피드백 + 인코딩)
+
+R1~R4는 12주차 교차 테스트에서 받은 피드백 중 화면 흐름에 영향을 주는 항목이고, R5는 인코딩 자동 복구(5-2 F3)가 화면에서 유지되는지 보는 항목이다. 이미 고친 동작이 다시 깨지지 않는지 E2E로 확인한다.
+
+| # | 피드백 (12주차 원본 번호) | 입력·조작 | 기대 결과 | 관련 테스트 / 확인 방법 |
+| :---: | :--- | :--- | :--- | :--- |
+| **R1** | 파일 교체 시 이전 결과 잔존 (#3) | 분석·설문 진행 중 다른 CSV로 교체 | `reset_upload_state()`로 이전 결과·부서/주기 필터·설문 상태 전부 초기화 후 새 파일 기준 표시 | 화면 확인 (`app.py` 전용 로직) |
+| **R2** | 부서명 표기 불일치로 합산 누락 (#1, #2) | `HR`·`인사`·`인사팀`이 섞인 CSV | 하나의 부서로 표준화·합산, 사이드바 필터에 한 번만 표시 | `test_t08_department_variants_are_unified`, `test_t09_department_variants_are_summed_together` |
+| **R3** | 업로드 전 필수 열 안내 부재 (#4) | 파일 없이 첫 화면 진입 | 필수 열 9종 안내 표 + 템플릿 CSV 다운로드 버튼 | `test_required_columns_guide_matches_validation_schema`, `test_template_csv_roundtrip_through_loader` |
+| **R4** | 영어 컬럼명 노출 (#5) | 정제 데이터 탭 열기 | 표 컬럼명이 한글로 표시 | 화면 확인 (`rename_columns_for_display`) |
+| **R5** | CP949 파일 경고 유지 (12주차 피드백 아님, 5-2 F3 연계) | CP949 CSV 업로드 후 필터 변경 | 자동 복구 후 정상 진행, 필터 Rerun 뒤에도 인코딩 경고 배너 유지 (`detected_encoding`) | `test_load_csv_with_encoding_cp949_fallback` + 화면 확인 |
+
+> 용어·산출 기준 안내(#6·#7·#9 help 툴팁, #8 차트 기준 캡션)는 화면 문구 항목이라 E2E 대상에서 제외하고 배포 URL 화면으로 확인한다. #10(구독 유지/해지 추천)은 Must 3로 15주차에 구현한다.
 
 ---
 
@@ -285,10 +331,11 @@ LLM 출력은 확률적 결과이므로 `core/schema.py`의 `TypedDict` 계약�
 | **F1** | 빈 파일 | 0바이트 파일, 헤더만 있는 CSV | 업로드 차단 + "결제 내역 행이 없습니다" | `test_load_csv_with_encoding_empty_file_raises`, `test_billing_header_only_returns_empty_frame` |
 | **F2** | 10만 행 초과 | 100,001행 CSV | 업로드 차단 + "기간을 나눠 업로드" 안내 | 없음 (`app.py` 화면 코드에만 있음 → 배포 URL 캡처로 확인) |
 | **F3** | 인코딩 깨짐 | CP949 CSV | 자동 복구 후 정상 진행 | `test_load_csv_with_encoding_cp949_fallback` |
-| **F4** | 챗봇 전체 건너뛰기 | 상태 없음 | 잠정 추천 생성 (오류 없음) | `test_generate_final_report_without_chat_state` |
-| **F5** | API 타임아웃·레이트리밋 | 네트워크 끊김 | 1회 재시도 → 실패 시 안내 + `다시 시도` 버튼 | `test_llm_request_retry_uses_exponential_backoff` |
-| **F6** | JSON 파싱 실패 | 잘린 응답 | 1회 재요청 → 실패 시 원문 보존 후 안내 | `test_llm_response_is_requested_again_once_after_parse_error` |
-| **F7** | PII 유출 | PII 포함 분석 결과 | 전송 요약에 PII 없음 | `test_summary_preview_strips_pii_and_is_json_safe` |
+| **F4** | 설문 전체 스킵 | 상태 없음 / 전체 프로세스 스킵 | 잠정 추천 생성 (오류 없음) | `test_generate_final_report_without_chat_state`, `test_skip_whole_chat_records_partial_answers_and_finishes` |
+| **F5** | API 타임아웃·레이트리밋 | `RateLimitError`·`APITimeoutError` 발생 | 1초 대기 후 1회 재시도 → 실패 시 안내 + `다시 시도` 버튼 | `test_llm_request_retry_uses_exponential_backoff` (2건) |
+| **F6** | JSON 파싱 실패 | 잘린 응답 | 1회 재요청 → 실패 시 원문 보존 후 안내 | `test_llm_response_is_requested_again_once_after_parse_error`, `test_llm_parse_error_preserves_final_raw_response` |
+| **F7** | PII 유출 | PII 포함 분석 결과 | 전송 요약에 PII 없음 | `test_summary_preview_strips_pii_and_is_json_safe`, `test_billing_summary_excludes_pii` |
+| **F8** | 설문 잘못된 제출 | 미응답 문항, 현재 페이지에 없는 문항, 답변·스킵 동시 제출 | `ValueError`로 차단, 상태 변경 없음 | `test_submit_chat_page_rejects_invalid_or_incomplete_responses`, `test_skip_whole_chat_rejects_slots_outside_current_page` |
 
 ---
 
@@ -296,24 +343,40 @@ LLM 출력은 확률적 결과이므로 `core/schema.py`의 `TypedDict` 계약�
 
 | 구분 | 결과 |
 | :--- | :--- |
-| **`pytest` (Mock 모드)** | **67 passed, 1 skipped**, 실제 API 호출 0회 (12/02 기준) |
+| **`pytest` (Mock 모드)** | **101 passed, 1 skipped** (수집 102건), 실제 API 호출 0회 (12/07 `main` 기준). skip 1건은 `test_clean_billing_csv.py`의 샘플 파일 의존 테스트 |
 | **실제 API** | 13주차 배포 URL에서 6단계 완주 확인 (`docs/WEEK13_PROCESS_REPORT.md`) |
-| **15주차 보완** | 리포트 수치("정보 없음") → 카탈로그 계산 연결 후 5-1 6단계에 비용·절감액 검증 추가, F2 행 수 상한을 `backend` 함수로 옮겨 단위 테스트 추가 검토 |
+| **15주차 보완** | Must 3 구현과 함께 5-4의 예정 테스트 4건 추가, 리포트 수치("정보 없음") → 가격·절감액 연결 후 E2E-1 6단계에 금액 검증 추가, F2 행 수 상한을 `backend` 함수로 옮겨 단위 테스트 추가 검토, `load_static_json` 직접 단위 테스트 추가 |
 
 ---
 
 ### 5-4. 함수 명세 ↔ 자동 테스트(`pytest`) 매핑표
 
-| 모듈 / 핵심 함수 | 매핑 테스트 파일 | 검증 범위 (정상 · 경계 · 예외) |
+건수는 `pytest` 수집 기준(파라미터 케이스 포함)이다. ★는 14주차 신규 핵심 함수 6종이다.
+
+| 모듈 / 핵심 함수 | 매핑 테스트 파일 (건수) | 검증 범위 (정상 · 경계 · 예외) |
 | :--- | :--- | :--- |
-| `backend.load_csv_with_encoding` | `tests/test_backend_encoding.py` (4건) | UTF-8 정상, CP949 폴백 복원, 빈 파일 `ValueError`, 기존 래퍼 호환 |
-| `backend.get_required_columns_guide` / `get_template_csv_bytes` | `tests/test_backend_guide.py` (4건) | 검증 상수 일치, BOM·헤더 구성, 가상 PII 확인, 로더 왕복 통과 |
-| `backend.generate_final_report` / `get_llm_summary_preview` / `_call_with_retry` / `_call_and_parse_llm_response` / `get_token_usage` | `tests/test_backend_report.py` (11건) | 빈 상태 폴백, 챗봇 답변 반영, PII 제거, 프리뷰=전송 일치, 파싱 실패 1회 재요청·원문 보존, RateLimit/Timeout 지수 백오프, 토큰 누적 |
-| `core.data_processing.clean_billing_csv` | `tests/test_clean_billing_csv.py` (9건, 1 skip) | 정상 정제·월 환산, 빈 DF, `tx_id` 자동 발급, 오류 행 제외 경고, 필수 열 누락 `ValueError`, 부서명 통일·합산 |
-| `core.data_processing.load_billing_csv` / `load_saas_catalog` / `mask_pii_data` | `tests/test_data_processing.py` (19건) | 정상·헤더 전용·0바이트·파일 부재, 카탈로그 스키마/BOM/깨진 JSON 검증, PII 마스킹 정상·열 누락·빈 DF |
-| `core.quant_analysis.calculate_seat_leakage` / `detect_duplicate_tags` | `tests/test_quant_analysis.py` (8건) | 정상 누수, 0좌석·초과 사용자 경계, 중복 태그 케이스 5종 |
-| `core.llm_utils.build_prompt_template` / `parse_and_validate_json` | `tests/test_llm_utils.py` (8건) | 정상·잘못된 purpose·빈 상태 경계, 정상 JSON·코드펜스·잘못된 스키마·허용 외 DTO |
-| `core.pipeline.run_pipeline_from_data` | `tests/test_integration.py` (5건) | 정제→분석→요약→LLM 파이프라인 종단 통합 2케이스 및 어댑터 검증 |
+| `backend.load_csv_with_encoding` | `tests/test_backend_encoding.py` (4) | UTF-8 정상, CP949 폴백 복원, 빈 파일 `ValueError`, 기존 래퍼 호환 |
+| `backend.get_required_columns_guide` / `get_template_csv_bytes` | `tests/test_backend_guide.py` (4) | 검증 상수 일치, BOM·헤더 구성, 가상 PII 확인, 로더 왕복 통과 |
+| `backend.initialize_chat` / `get_ai_reply` / ★`generate_chat_question_page` / ★`submit_chat_page` / ★`rewind_chat_to_page` / `submit_chat_answer` / `skip_chat_question` / `skip_whole_chat` | `tests/test_backend_conversation.py` (24) | 업무 중복 제거·빈/미지원 업무 `ValueError`, 미응답 슬롯만 질문·슬롯 없으면 LLM 미호출, 페이지당 5문항 상한·원본 불변, 답변·스킵 반영 후 다음 페이지, 잘못된 제출 `ValueError`, 되돌리기 시 입력 불변, 전체 스킵 부분 답변 기록 |
+| `backend.generate_final_report` / `get_llm_summary_preview` / `_call_with_retry` / `_call_and_parse_llm_response` / `get_token_usage` / ★`_build_billing_summary` | `tests/test_backend_report.py` (15) | 빈 상태 폴백, 설문 답변 반영, PII 제거, 프리뷰 = 전송 일치, 파싱 실패 1회 재요청·원문 보존, RateLimit/Timeout 재시도, 토큰 누적, 부서별 집계·PII 제외·필수 열 누락 시 `{}` |
+| `core.data_processing.clean_billing_csv` | `tests/test_clean_billing_csv.py` (9, 1 skip) | 정상 정제·월 환산, 빈 DF, `tx_id` 자동 발급, 오류 행 제외 경고, 필수 열 누락 `ValueError`, 부서명 통일·합산 |
+| `core.data_processing.load_billing_csv` / `load_saas_catalog` / `mask_pii_data` | `tests/test_data_processing.py` (19) | 정상·헤더 전용·0바이트·파일 부재, 카탈로그 스키마/BOM/깨진 JSON 검증, PII 마스킹 정상·열 누락·빈 DF |
+| ★`core.data_processing.load_static_json` | 직접 테스트 없음 | `test_backend_report.py`에서 대체 함수로 바꿔 호출 경로만 확인 → 15주차 직접 테스트 추가 (5-3) |
+| `core.quant_analysis.calculate_seat_leakage` / `detect_duplicate_tags` | `tests/test_quant_analysis.py` (8) | 정상 누수, 0좌석·초과 사용자 경계, 중복 태그 케이스 5종 |
+| `core.llm_utils.build_prompt_template` / `parse_and_validate_json` / ★`_split_system_and_user` / `call_llm_request` | `tests/test_llm_utils.py` (14) | 정상·잘못된 purpose·빈 상태 경계, 지시문/데이터 구분자 분리, 정상 JSON·코드펜스·잘못된 스키마·허용 외 DTO·`options` 타입, `slot_schema` 캐시 블록 유무, `system`/`user` 전송 |
+| `core.pipeline.run_pipeline_from_data` | `tests/test_integration.py` (5) | 정제→분석→요약→LLM 파이프라인 종단 통합 2케이스 및 어댑터 검증 |
+| **합계** | **9개 파일 102건** | **101 passed, 1 skipped** |
+
+#### Must 3 `simulate_cost_optimization` 예정 테스트 (15주차 `tests/test_quant_analysis.py`에 추가)
+
+3-2 Must 3 명세의 예외·경계 동작을 그대로 테스트로 옮겼다. 구현 전이라 현재 합계에는 포함하지 않는다. C1 진행 중 B1(장형욱)과 합의한 두 가지를 기대값에 반영했다: ① `tools`·`removed`는 `set`이 아닌 `list[str]`로 반환하고, 순서가 달라도 통과하도록 정렬 후 비교한다. ② 안정형 기준은 `seat_count`가 아닌 `active_users`다.
+
+| 구분 | 예정 테스트 | 입력 | 기대 결과 |
+| :---: | :--- | :--- | :--- |
+| 정상 | `test_simulate_cost_optimization_builds_stable_and_value_sets` | 기능 태그가 겹치는 도구 2개 + 카탈로그 (예: ClickUp 20석·활성 12명, Notion 15석·활성 15명) | `"안정형"`은 `active_users`가 많은 도구 유지(예: Notion 유지, ClickUp 해지), `"실속형"`은 월 비용이 낮은 도구 유지, 조합 후 기능 태그 손실 0개 |
+| 정상 | `test_simulate_cost_optimization_saving_matches_set_id` | 위와 같은 입력 | `pricing_simulation`과 `candidate_tools`의 `set_id` 1:1 일치, `monthly_saving_krw = current_monthly_cost_krw - monthly_cost_krw` |
+| 경계 | `test_simulate_cost_optimization_empty_df_returns_zero` | 빈 DataFrame | `current_monthly_cost_krw = 0`, `candidate_tools`·`pricing_simulation` 빈 리스트 |
+| 예외 | `test_simulate_cost_optimization_keeps_must_keep_and_uncataloged_tools` | `must_keep=["Slack"]`, 카탈로그 미등록 도구 포함 | `must_keep` 도구와 미등록 도구는 `removed`에 없음, 미등록 도구 비용은 현재 비용에 그대로 포함 |
 
 ---
 
