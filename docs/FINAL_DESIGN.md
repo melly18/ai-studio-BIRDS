@@ -173,7 +173,25 @@ data/
 | **`parse_and_validate_json(raw_response: str, schema: type[DTO]) -> DTO`** | 응답 JSON이 형식에 맞는지 검증한다. | 원문, DTO 형식 | 검증된 dict | 아니오 | 코드펜스 제거 후 파싱, 깨진 JSON·필수 키 누락·허용 외 키/값 → `ValueError`, 값 타입 오류·허용 외 DTO·JSON이 객체가 아님 → `TypeError` |
 | **`log_usage(response) -> None`** | 호출별 토큰 사용량을 기록한다. | API 응답 | — | 아니오 | `USAGE_LOG`에 누적 (앱 재시작 시 초기화), 캐시 쓰기·읽기 토큰 로그 출력 |
 
-> **15주차 추가 예정**: 카탈로그 기반 조합별 월 비용·절감액 계산 함수, `billing_summary` 생성 함수, P1~P5 객관식 설문 처리 함수. 시그니처는 15주차 구현 후 이 표에 추가한다.
+#### Must 3 선설계: `core/quant_analysis.py` 카탈로그 가격·절감액 시뮬레이션 *(15주차 구현 예정, 12/05 팀 합의 A0 확정)*
+
+| 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **`simulate_cost_optimization(clean_df: pd.DataFrame, catalog: dict[str, Any], must_keep: list[str] \| None = None) -> dict[str, Any]`** | 현재 월 비용과, 기능 태그를 잃지 않는 도구 해지·교체 조합별 월 비용·절감액을 Python으로 계산한다. | 정제 DataFrame, SaaS 카탈로그, 유지 필수 도구 목록 | `current_monthly_cost_krw`, `candidate_tools`, `pricing_simulation` | 아니오 | 빈 DataFrame → `0`·빈 리스트, `must_keep` 도구는 해지·교체 대상에서 제외, 카탈로그 미등록 도구는 현재 비용 유지(해지·교체 대상에서 제외) |
+
+**반환 구조** (키 이름은 `core/template.py` report 지시문의 `candidate_tools`·`pricing_simulation`과 동일)
+
+| 키 | 타입 | 내부 키 | 설명 |
+| :--- | :--- | :--- | :--- |
+| `current_monthly_cost_krw` | `int` | — | 현재 구독 중인 전체 도구의 월 비용 합계 |
+| `candidate_tools` | `list[dict]` | `set_id: int`, `title: str`, `tools: list[str]`, `removed: list[str]` | 후보 조합 (최대 3개). `title`은 `"안정형"`(겹치는 태그는 사용자가 많은 도구 유지) / `"실속형"`(겹치는 태그는 월 비용이 낮은 도구 유지) |
+| `pricing_simulation` | `list[dict]` | `set_id: int`, `monthly_cost_krw: int`, `monthly_saving_krw: int` | `set_id`로 `candidate_tools`와 1:1 연결, `monthly_saving_krw = current_monthly_cost_krw - monthly_cost_krw` |
+
+**설계 원칙**
+- 조합 후에도 기존 도구들이 가진 **기능 태그(`category_tags`)가 하나도 사라지지 않아야** 후보로 인정한다.
+- `tools`·`removed`는 JSON 직렬화를 위해 `set`이 아닌 `list[str]`로 반환한다.
+- 수치는 Python이 전부 계산하고, LLM은 이 결과를 받아 근거·장단점 서술만 담당한다 (LLM의 수치 재계산 금지).
+- 단위 테스트 명세(정상 2·경계 1·예외 1)는 5-4 매핑표에 연결한다.
 
 ---
 
