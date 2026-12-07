@@ -74,3 +74,20 @@
   2. Streamlit Community Cloud `Secrets` 입력창을 완전히 비우고 표준 TOML 형식(`ANTHROPIC_API_KEY`, `USE_MOCK = "false"`)만 입력·저장해 `✅ 실제 Claude AI와 연동됩니다.` 상태로 전환함.
   3. 실제 연동 상태에서 조기 종료 시나리오 완료 후 하단 `🔒 LLM 전송 데이터 미리보기 (보안·디버깅)`을 펼쳐 `seat_leakage`·`duplicate_tags` 요약 구조만 전송되고 `card_holder_pii` 및 원본 CSV 행이 제거됨을 직접 확인함. 해당 화면을 `screenshots/week13/live_pii_check.png`로 저장하고 경로 지정(`git add screenshots/week13/live_pii_check.png`)으로 선별 커밋·푸시한 뒤, 팀 단톡방에 공유해 PII 2인 교차 검증 및 `security_checklist.md` 반영을 요청함.
 - **검증 및 판단 메모**: AI가 제시한 검증표와 배포 가이드를 그대로 통과 처리하지 않고 실제 배포 URL, `Manage app` Secrets 설정, `LLM 전송 데이터 미리보기`를 직접 열어 끝까지 대조한 덕분에 제출 직전 `MOCK` 모드 배포 누락을 잡아내고 실제 Claude 연동과 PII 미전송 증빙을 확보함. 프롬프트 내부 용어(`P1~P5`) 노출과 카탈로그 미연결로 인한 후보 보류는 임의 도구를 지어내지 않는 환각 방지 안전 동작으로 판단하고, 목요일 시연에서 14주차 Scope Lock(30개 카탈로그 DB 연동 및 질문 프롬프트 개선) 과제로 명확히 설명하기로 정리함.
+
+---
+
+## [2026-12-07] FINAL_DESIGN.md 1장·4장·부록 최종 병합 및 루트 주차별 폴더 정리 (B3·D1, 담당: 강규민)
+
+- **대상 모듈**: `docs/FINAL_DESIGN.md`, `README.md`, `week13/`, `week14/`, `week15/`
+- **초기 프롬프트(요지)**: 12/03 대면 설계 리뷰 피드백과 팀 릴레이(B1·B2·C1·C2) 결과를 단일 `FINAL_DESIGN.md` v2.0 최종본으로 병합하고, 14주차 제출 체크리스트 11개 항목과 루트 직하 주차별 제출 폴더 정리를 검증하라.
+- **AI 생성 결과(요지)**: 1장(V1→V2 변경 이력, 스코프 락, 토큰 절감 아키텍처), 4장(`flowchart_final.png` 연결 및 `st.session_state` 전체/동적 키 표), 부록 1~4(15주차 역할·Plan B·보안·Sign-off 반영 내역) 통합 초안 및 폴더 정리 절차 생성.
+- **발견한 문제(취약점·오류·품질)**:
+  1. 기존 1장 초안에 `pytest 67건`·`지수 백오프(최대 2회)` 등 13주차 시점의 낡은 문구가 남아 있었음.
+  2. 3-3 스키마 계약 표에서 `can_finish_now: NotRequired[bool]`이 필수 키 열에 배치되어 있었음.
+  3. 루트 직하 `week13/·week14/·week15/` 폴더로 실행 코드를 이동하면 Streamlit Cloud 배포와 `pytest` 경로가 깨지는 위험이 있었음.
+- **수정 보완 내역**:
+  1. 1장·부록의 모든 수치를 12/07 `main` 기준(`pytest 101 passed, 1 skipped`, 최초 1회 + 1초 대기 후 1회 재시도, Must 3 `simulate_cost_optimization` 반환 키 3종)과 100% 일치시킴.
+  2. 3-3 표의 `can_finish_now`를 선택/확장 키 열로 이동하고, 4-1 텍스트 흐름도를 실제 `flowchart_final.png` 이미지 + 5종 예외 분기 요약으로 교체.
+  3. 실행 코드는 루트에 유지하고 제출 산출물 사본만 `week13/`·`week14/`·`week15/`에 정리해 배포·링크 무결성과 조교님 안내를 동시 충족.
+- **검증 및 판단 메모**: C1(3장)·C2(2·5장)·B2(플로우차트·세션 키) PR 및 산출물을 1:1 교차 검수하여 14주차 제출 체크리스트 11개 항목 전수 충족을 확인함.
