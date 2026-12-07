@@ -137,17 +137,18 @@ data/
 
 | 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **`load_csv_with_encoding()`** | 업로드 파일을 인코딩을 판별해 읽는다. | 업로드 파일 | `(DataFrame, 인코딩명)` | 아니오 | 빈 파일 → `ValueError`, UTF-8 실패 시 CP949 재시도 |
-| **`run_audit_from_df()`** | 정제·분석 후 첫 역질문까지 생성한다. | 원본 DataFrame | `clean_df`, `seat_leakage`, `duplicate_tags`, `llm_questions` 등 | 예 | 0행·정제 후 0행 → `ValueError` |
-| **`filter_and_summarize()`** | 부서·서비스 필터를 적용하고 요약 수치를 낸다. | 정제 DataFrame, 필터 | 필터 결과·요약 수치 | 아니오 | 필터 결과 0건이면 빈 결과 |
-| **`initialize_chat()`** | 감사 결과의 질문으로 챗봇 상태를 만든다. | 감사 결과, 세션 ID | 초기 상태·첫 질문 | 아니오 | 질문이 없으면 빈 대화 |
-| **`submit_chat_answer()`** | 답변을 슬롯에 채우고 다음 질문을 정한다. | 상태, 답변, 질문 | 갱신 상태·다음 질문 | 예 | 기본 질문 4개를 모두 처리하면 추가 호출 없이 리포트 단계로 넘어감 |
-| **`skip_chat_question()`** / **`skip_whole_chat()`** | 질문 하나 또는 전체를 건너뛴다. | 상태 | 갱신 상태 | 아니오 | 전체 건너뛰기 → `end_reason="skipped"` |
-| **`get_llm_summary_preview()`** | LLM에 보낼 요약을 PII 없이 만든다. | 분석 결과 | 전송 요약 | 아니오 | `None` → 빈 목록 |
-| **`generate_final_report()`** | 상태와 요약으로 최종 리포트를 생성한다. | 상태(없어도 됨), 분석 결과 | `{summary, candidate_sets}` | 예 | 상태가 비면 기본 상태(C-01~C-04 미입력)로 잠정 추천 |
-| **`get_token_usage()`** | 누적 토큰 사용량을 조회한다. | — | 호출 수·입력/출력/합계 토큰·마지막 기록 | 아니오 | 기록 없으면 0 |
-| **`_call_with_retry()`** | 일시 오류에 재시도하며 API를 호출한다. | 프롬프트 | 응답 원문 | 예 | 레이트리밋·타임아웃 → 1초 대기 후 1회 재시도 |
-| **`_call_and_parse_llm_response()`** | 응답을 검증하고 실패 시 다시 요청한다. | 프롬프트, 형식 | 검증된 dict | 예 | 파싱 실패 → 1회 재요청, 또 실패 → `LLMResponseError(raw_response)` |
+| **`load_csv_with_encoding(uploaded_file: IO[bytes]) -> tuple[pd.DataFrame, str]`** | 업로드 파일을 인코딩을 판별해 읽는다. | 업로드 파일 객체 | `(원본 DataFrame, "utf-8" 또는 "cp949")` | 아니오 | UTF-8 실패 시 `seek(0)` 후 CP949 재시도, 빈 파일·파싱 실패·두 인코딩 모두 실패 → `ValueError` |
+| **`run_audit_from_df(raw_df: pd.DataFrame, catalog_path: str = DEFAULT_CATALOG_PATH) -> dict[str, Any]`** | PII 마스킹·정제·정량 분석을 실행한다. **LLM은 호출하지 않으며, 역질문 생성은 진단 시작 후로 지연한다.** | 원본 DataFrame, 카탈로그 경로 | `clean_df`, `clean_warnings`, `row_count`, `warning_count`, `seat_leakage`, `duplicate_tags`, `billing_summary`, `llm_questions`(빈 `questions`) | 아니오 | `None`·0행 → `ValueError`, 정제 후 0행 → `ValueError`, 카탈로그 부재 → `FileNotFoundError` |
+| **`filter_and_summarize(clean_df: pd.DataFrame, department: str = "전체", billing_cycle: str = "전체") -> dict[str, Any]`** | 부서·결제 주기 필터를 적용하고 KPI 수치를 낸다. | 정제 DataFrame, 부서, 결제 주기 | `filtered_df`, `total_cost`, `wasted_seats`, `wasted_cost`, `row_count` | 아니오 | `"전체"`면 필터 미적용, 결과 0건 → 수치 0, 좌석 0 → 단가 0으로 처리 |
+| **`initialize_chat(audit_result: dict[str, Any], session_id: str, work_types: list[str]) -> dict[str, Any]`** | 선택한 주 업무(P1~P5)에 맞는 대화 상태를 만들고 질문 생성은 지연한다. | 감사 결과, 세션 ID, 주 업무 목록 | `state`(`missing_slots` = 공통 + 선택 프로세스 슬롯), `questions=[]`, `chat_history=[]`, `audit_context` | 아니오 | `work_types` 빈 목록·미지원 값 → `ValueError`, 중복 선택은 1회로 정리 |
+| **`submit_chat_answer(state: dict[str, Any], answer: str, question: dict[str, Any], audit_context: dict[str, Any] \| None = None) -> dict[str, Any]`** | 한 질문의 답변을 슬롯에 채우고 다음 질문을 정한다. | 상태, 답변, 질문, 분석 요약 | `state`, `finished`, `next_question` | 예 | 현재 질문 묶음을 모두 처리하면 LLM으로 다음 묶음 생성, 생성된 질문이 없으면 `end_reason="completed"` |
+| **`skip_chat_question(state: dict[str, Any], question: dict[str, Any], audit_context: dict[str, Any] \| None = None) -> dict[str, Any]`** | 질문 하나를 건너뛰고 상태를 갱신한다. | 상태, 질문, 분석 요약 | `state`, `finished`, `next_question` | 예 | 해당 슬롯을 `skipped_slots`로 이동, 묶음 소진 시 LLM으로 다음 묶음 생성, 없으면 `end_reason="completed"` |
+| **`skip_whole_chat(state: dict[str, Any], answers: dict[str, str] \| None = None, skipped_slots: list[str] \| None = None) -> dict[str, Any]`** | 현재 페이지의 입력을 반영한 뒤 대화 전체를 종료한다. | 상태, 현재 페이지 답변·스킵 | `state`, `finished=True` | 아니오 | `can_finish_now=True`, `user_requested_finish=True`, `end_reason="skipped"`, 현재 질문에 없는 문항·답변/스킵 동시 제출 → `ValueError` |
+| **`get_llm_summary_preview(audit_context: dict[str, Any] \| None) -> dict[str, Any]`** | LLM에 실제로 보낼 요약을 PII 없이 만든다. | 분석 결과 | `seat_leakage`, `duplicate_tags`, `billing_summary` | 아니오 | `None` → 빈 목록·빈 dict, `card_holder_pii` 키 재귀 제거, 화면 미리보기와 실제 전송 내용 동일 |
+| **`generate_final_report(state: dict[str, Any] \| None, audit_context: dict[str, Any] \| None) -> dict[str, Any]`** | 상태와 요약으로 최종 리포트를 생성한다. | 상태(없어도 됨), 분석 결과 | `FinalReport` (`summary`, `candidate_sets`) | 예 | 상태가 비면 기본 상태(C-01~C-04 미입력)로 잠정 추천, API·파싱 예외는 UI로 전달 |
+| **`get_token_usage() -> dict[str, Any]`** | 누적 토큰 사용량을 조회한다. | — | `calls`, `input_tokens`, `output_tokens`, `total_tokens`, `last` | 아니오 | 기록 없으면 0, `last=None` |
+| **`_call_with_retry(prompt: str, max_retries: int = 2) -> str`** | 일시 오류에 재시도하며 API를 호출한다. | 프롬프트 | 응답 원문 | 예 | `RateLimitError`·`APITimeoutError` → **최초 1회 + 1초 대기 후 1회 재시도**, 재실패 시 예외 전달 (SDK 자동 재시도는 `max_retries=0`) |
+| **`_call_and_parse_llm_response(prompt: str, schema: type) -> Any`** | 응답을 검증하고 실패 시 다시 요청한다. | 프롬프트, 형식 | 검증된 dict | 예 | 파싱 실패 → 1회 재요청, 또 실패 → `LLMResponseError(raw_response)` |
 
 ---
 
