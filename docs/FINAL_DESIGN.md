@@ -160,16 +160,18 @@ data/
 
 | 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **`load_billing_csv()`** | 결제 내역 CSV를 원본 문자열 DataFrame으로 읽는다. | 파일 경로 | DataFrame | 아니오 | 헤더만 있으면 빈 DataFrame |
-| **`load_saas_catalog()`** | 카탈로그 JSON을 읽고 필수 키를 검증한다. | 파일 경로 | catalog dict | 아니오 | 필수 키 누락 → 예외, `tools` 빈 목록 허용 |
-| **`mask_pii_data()`** | 카드 소유자 정보를 마스킹한다. | DataFrame | 마스킹된 DataFrame | 아니오 | PII 열이 없으면 그대로 |
-| **`clean_billing_csv()`** | 표기를 보정하고 잘못된 행을 제외한다. | DataFrame, 카탈로그 | `(정제 DataFrame, 경고 목록)` | 아니오 | 서비스명 별칭·부서명 표준화, 금액 기호 제거, 날짜·주기·음수 금액·중복 거래 제외 |
-| **`calculate_seat_leakage()`** | 서비스별 유휴 좌석과 낭비 금액을 계산한다. | 정제 DataFrame | `inactive_seats`, `wasted_spend` 목록 | 아니오 | 결측·음수·좌석 0 → 예외 |
-| **`detect_duplicate_tags()`** | 기능 태그를 공유하는 서비스 쌍을 찾는다. | 정제 DataFrame, 카탈로그 | 서비스 쌍·공통 태그 목록 | 아니오 | 카탈로그에 없는 서비스는 제외 |
-| **`build_prompt_template()`** | 목적별 프롬프트를 조립한다. | `"question"`/`"report"`, 상태, 요약 | 프롬프트 문자열 | 아니오 | 요약을 `<데이터>` 구분자로 감싸 인젝션 방어 |
-| **`call_llm_request()`** | Claude API를 호출하고 텍스트를 반환한다. | 프롬프트 | 응답 원문 | 예 | `USE_MOCK=true` → Mock 응답, 연결 5초·응답 60초 타임아웃 |
-| **`parse_and_validate_json()`** | 응답 JSON을 형식에 맞는지 검증한다. | 원문, 형식 | 검증된 dict | 아니오 | 필수 키 누락·형식 오류 → `ValueError` |
-| **`log_usage()`** | 호출별 토큰 사용량을 기록한다. | API 응답 | — | 아니오 | `USAGE_LOG`에 누적 (앱 재시작 시 초기화) |
+| **`load_billing_csv(file_path: str) -> pd.DataFrame`** | 결제 내역 CSV를 원본 문자열 DataFrame으로 읽는다. | 파일 경로 | 모든 값이 문자열인 DataFrame | 아니오 | 헤더만 있으면 빈 DataFrame, 파일 부재 → `FileNotFoundError`, 0바이트·인코딩·형식 오류 → `ValueError` |
+| **`load_saas_catalog(catalog_path: str) -> dict[str, Any]`** | 카탈로그 JSON을 읽고 필수 키를 검증한다. | 파일 경로 | `meta`·`tools`를 포함한 catalog dict | 아니오 | 파일 부재 → `FileNotFoundError`, 깨진 JSON·최상위/`meta`/`tools` 타입 오류·도구 필수 키 누락 → `ValueError`, `tools` 빈 목록 허용 |
+| **`load_static_json(file_path: str) -> str`** *(14주차 신규)* | 정적 JSON 파일(`slot_schema.json`)을 읽어 Prompt Caching용 문자열로 반환한다. | 파일 경로 | JSON 문자열 (`ensure_ascii=False`) | 아니오 | 경로가 `str`이 아님 → `TypeError`, 파일 부재 → `FileNotFoundError`, 깨진 JSON → `ValueError` |
+| **`mask_pii_data(df: pd.DataFrame) -> pd.DataFrame`** | 카드 소유자 정보를 `[REDACTED]`로 마스킹한다. | DataFrame | 마스킹된 사본 DataFrame | 아니오 | DataFrame이 아님 → `TypeError`, 빈 DataFrame → 사본 반환, PII 열이 없으면 그대로 |
+| **`clean_billing_csv(df: pd.DataFrame, catalog: dict[str, Any]) -> tuple[pd.DataFrame, list[dict]]`** | 표기를 보정하고 잘못된 행을 제외한다. | DataFrame, 카탈로그 | `(정제 DataFrame, 경고 목록)` | 아니오 | 서비스명 별칭·부서명 표준화, 금액 기호 제거, 날짜·주기·음수 금액·중복 거래 제외, 필수 열 누락 → `ValueError` |
+| **`calculate_seat_leakage(clean_df: pd.DataFrame) -> list[SeatLeakage]`** | 서비스별 유휴 좌석과 낭비 금액을 계산한다. | 정제 DataFrame | `[{service_name, inactive_seats, wasted_spend}, ...]` | 아니오 | 빈 DataFrame → `[]`, DataFrame이 아님 → `TypeError`, 필수 열 누락 → `KeyError`, 결측·음수·좌석 0·`active_users > seat_count` → `ValueError` |
+| **`detect_duplicate_tags(clean_df: pd.DataFrame, catalog: dict) -> list[DuplicatePair]`** | 기능 태그를 공유하는 서비스 쌍을 찾는다. | 정제 DataFrame, 카탈로그 | `[{tools, common_tags}, ...]` (`set` → 전송 전 `_to_json_safe`로 변환) | 아니오 | 빈 DataFrame·빈 카탈로그 → `[]`, 카탈로그에 없는 서비스는 제외, DataFrame이 아님 → `TypeError` |
+| **`build_prompt_template(purpose: PromptPurpose, state: ConversationState, extra_data: dict \| None = None) -> str`** | 목적별 지시문과 데이터를 조립한다. | `"question"`/`"context"`/`"report"`, 상태, 요약 | 프롬프트 문자열 (지시문 `<<<USER_DATA>>>` 데이터) | 아니오 | 허용 외 purpose → `ValueError`, 타입 오류·직렬화 불가 → `TypeError`, `context`/`report`에서 상태·요약 모두 비면 `ValueError`, `question_history`·`answer_history` 제외, 데이터는 `<데이터>` 구분자로 감싸 인젝션 방어 |
+| **`_split_system_and_user(prompt: str, slot_schema: str \| None) -> tuple[list[dict[str, Any]], str]`** *(14주차 신규)* | 프롬프트를 `system` 블록과 `user` 텍스트로 나눈다. | 프롬프트, 슬롯 스키마 문자열 | `(system 블록 목록, user 텍스트)` | 아니오 | `slot_schema`를 `system` 맨 앞에 두고 `cache_control: ephemeral` 적용, `slot_schema` 없으면 캐시 블록 생략, 구분자 없으면 전체를 `user`로 전송 |
+| **`call_llm_request(prompt: str, slot_schema: str) -> str`** | Claude API를 호출하고 텍스트를 반환한다. | 프롬프트, 슬롯 스키마 문자열 | 응답 원문 | 예 | `USE_MOCK=true` → Mock 응답, 연결 5초·응답 60초 타임아웃, SDK `max_retries=0`, 프롬프트가 `str`이 아니거나 `"출력 형식:"` 미포함 → `AssertionError` |
+| **`parse_and_validate_json(raw_response: str, schema: type[DTO]) -> DTO`** | 응답 JSON이 형식에 맞는지 검증한다. | 원문, DTO 형식 | 검증된 dict | 아니오 | 코드펜스 제거 후 파싱, 깨진 JSON·필수 키 누락·허용 외 키/값 → `ValueError`, 값 타입 오류·허용 외 DTO·JSON이 객체가 아님 → `TypeError` |
+| **`log_usage(response) -> None`** | 호출별 토큰 사용량을 기록한다. | API 응답 | — | 아니오 | `USAGE_LOG`에 누적 (앱 재시작 시 초기화), 캐시 쓰기·읽기 토큰 로그 출력 |
 
 > **15주차 추가 예정**: 카탈로그 기반 조합별 월 비용·절감액 계산 함수, `billing_summary` 생성 함수, P1~P5 객관식 설문 처리 함수. 시그니처는 15주차 구현 후 이 표에 추가한다.
 
