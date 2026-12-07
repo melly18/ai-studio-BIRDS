@@ -19,3 +19,6 @@
 
 ﻿## [2026-12-01] call_llm_request Claide api 연결 (담당: 장형욱)
 - ai 도움 없이 코드 작성
+
+## [2026-12-07] simulate_cost_optimization 테스트 케이스 명세 (담당: 장형욱)
+- ai 도움 없이 작성
