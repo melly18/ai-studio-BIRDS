@@ -85,6 +85,10 @@ def _format_llm_error(exc: Exception) -> str:
         return f"AI 응답 오류입니다. 다시 시도해 주세요."
     return f"예상치 못한 오류가 발생했습니다. 다시 시도해 주세요. ({type(exc).__name__})"
 
+def _escape_tilde(text: object) -> str:
+    """마크다운 렌더링 시 물결표(~)가 취소선으로 오작동하지 않도록 이스케이프한다."""
+    return str(text).replace(r"\~", "~").replace("~", r"\~")
+
 def _survey_answer_key(page_index: int, slot_id: str) -> str:
     return f"survey_answer_{page_index}_{slot_id}"
 
@@ -744,14 +748,14 @@ with llm_tab:
         final_report = st.session_state.final_report
         if final_report is not None:
             st.subheader("최종 분석 결과")
-            st.markdown(final_report["summary"])
+            st.markdown(_escape_tilde(final_report["summary"]))
 
             candidate_sets = final_report["candidate_sets"]
             if not candidate_sets:
                 st.info("현재 조건에 맞는 추천 후보가 없습니다.")
             for candidate in candidate_sets:
                 with st.container(border=True):
-                    st.markdown(f"### {candidate.get('title', '추천 후보')}")
+                    st.markdown(f"### {_escape_tilde(candidate.get('title', '추천 후보'))}")
                     metric_columns = st.columns(3)
                     metrics = (
                         ("적합도", "fit_percent", "%"),
@@ -775,9 +779,9 @@ with llm_tab:
                         if items:
                             with st.expander(f"**{label}**"):
                                 for item in items:
-                                    st.markdown(f"- {item}")
+                                    st.markdown(f"- {_escape_tilde(item)}")
                     if candidate.get("approval_summary"):
-                        st.info(candidate["approval_summary"])
+                        st.info(_escape_tilde(candidate["approval_summary"]))
 
         if st.button("이전 답변 보러 가기"):
             st.session_state.survey_history_open = True
@@ -941,8 +945,8 @@ def show_survey_dialog() -> None:
         st.divider()
         for question_number, question in enumerate(page["questions"], start=1):
             slot_id = str(question["slot_id"])
-            st.markdown(f"**{question_number}. {question['question']}**")
-            st.write(_survey_page_answer_text(page, slot_id))
+            st.markdown(f"**{question_number}. {_escape_tilde(question['question'])}**")
+            st.write(_escape_tilde(_survey_page_answer_text(page, slot_id)))
             st.divider()
 
         previous_col, next_col = st.columns(2)
@@ -1014,8 +1018,8 @@ def show_survey_dialog() -> None:
     if is_previous_page:
         for question_number, question in enumerate(questions, start=1):
             slot_id = question["slot_id"]
-            st.markdown(f"**{question_number}. {question['question']}**")
-            st.write(_survey_page_answer_text(page, slot_id))
+            st.markdown(f"**{question_number}. {_escape_tilde(question['question'])}**")
+            st.write(_escape_tilde(_survey_page_answer_text(page, slot_id)))
             st.divider()
     else:
         for question_number, question in enumerate(questions, start=1):
@@ -1026,7 +1030,7 @@ def show_survey_dialog() -> None:
             if skip_key not in st.session_state and slot_id in saved_skips:
                 st.session_state[skip_key] = True
             skipped = st.session_state.get(skip_key, slot_id in saved_skips)
-            st.markdown(f"**{question_number}. {question['question']}**")
+            st.markdown(f"**{question_number}. {_escape_tilde(question['question'])}**")
 
             raw_options = question.get("options")
             options = (
@@ -1056,6 +1060,7 @@ def show_survey_dialog() -> None:
                     horizontal=True,
                     disabled=skipped,
                     label_visibility="collapsed",
+                    format_func=_escape_tilde,
                 )
                 if choice == "기타":
                     other_key = _survey_other_key(page_index, slot_id)
