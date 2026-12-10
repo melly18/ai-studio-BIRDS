@@ -1,0 +1,22 @@
+﻿tx_id,billing_date,service_name,department,billing_cycle,seat_count,active_users,billing_amount_krw,card_holder_pii
+TX-0001,2026-11-01,Google Workspace,경영지원,월간,30,28,540000,운영담당1 / ops01@startup-a.example / 9999-0000-1001-0001
+TX-0002,2026-11-02,Slack,경영지원,월간,30,27,330000,운영담당1 / ops01@startup-a.example / 9999-0000-1001-0001
+TX-0003,2026-11-03,1Password,경영지원,월간,30,26,330000,운영담당1 / ops01@startup-a.example / 9999-0000-1001-0001
+TX-0004,2026-11-04,Zoom,경영지원,월간,8,2,176000,운영담당1 / ops01@startup-a.example / 9999-0000-1001-0001
+TX-0005,2026-11-05,GitHub,개발,월간,10,10,60000,개발담당1 / dev01@startup-a.example / 9999-0000-1002-0002
+TX-0006,2026-11-06,Jira,개발,월간,12,9,"₩120,000",개발담당1 / dev01@startup-a.example / 9999-0000-1002-0002
+TX-0007,2026-11-07,Confluence,개발팀,월간,12,5,96000,개발담당1 / dev01@startup-a.example / 9999-0000-1002-0002
+TX-0008,2026-11-08,Claude Team,개발,월간,10,8,350000,개발담당1 / dev01@startup-a.example / 9999-0000-1002-0002
+TX-0009,2026-11-09,Notion,기획,연간,18,14,2419200,기획담당1 / pm01@startup-a.example / 9999-0000-1003-0003
+TX-0010,2026-11-10,Trello,기획,월간,6,2,42000,기획담당1 / pm01@startup-a.example / 9999-0000-1003-0003
+TX-0011,2026-11-11,claude team,기획,월간,6,2,210000,기획담당1 / pm01@startup-a.example / 9999-0000-1003-0003
+TX-0012,2026-11-12,피그마,디자인,월간,8,5,144000,디자인담당1 / des01@startup-a.example / 9999-0000-1004-0004
+TX-0013,2026-11-13,Adobe Creative Cloud,디자인,연간,5,2,4080000,디자인담당1 / des01@startup-a.example / 9999-0000-1004-0004
+TX-0014,2026-11-14,Canva,마케팅,월간,6,6,102000,마케팅담당1 / mkt01@startup-a.example / 9999-0000-1005-0005
+TX-0015,2026-11-15,ChatGPT Team,마케팅,월간,6,5,210000원,마케팅담당1 / mkt01@startup-a.example / 9999-0000-1005-0005
+TX-0016,2026-11-16,Asana,마케팅,월간,6,2,84000,마케팅담당1 / mkt01@startup-a.example / 9999-0000-1005-0005
+TX-0017,2026-11-17,Microsoft 365,영업,월간,6,4,102000,영업담당1 / sales01@startup-a.example / 9999-0000-1006-0006
+TX-0018,2026-11-18,Microsoft Teams,영업,월간,6,1,102000,영업담당1 / sales01@startup-a.example / 9999-0000-1006-0006
+TX-0019,2026-11-19,Dropbox,영업,월간,4,1,60000,영업담당1 / sales01@startup-a.example / 9999-0000-1006-0006
+TX-0002,2026-11-02,Slack,경영지원,월간,30,27,330000,운영담당1 / ops01@startup-a.example / 9999-0000-1001-0001
+TX-0020,2026-13-01,Zoom,영업,월간,2,1,44000,영업담당1 / sales01@startup-a.example / 9999-0000-1006-0006
