@@ -692,7 +692,7 @@ with chart_tab:
                 x=alt.X("금액:Q", title="금액(원)"),
                 y=alt.Y(
                     "서비스명:N",
-                    sort=list(reversed(service_order)),
+                    sort=service_order,
                     title=None,
                 ),
                 yOffset=alt.YOffset(
@@ -703,6 +703,7 @@ with chart_tab:
                     "비용 항목:N",
                     scale=alt.Scale(domain=metric_columns, range=["blue", "red"]),
                     title=None,
+                    legend=alt.Legend(title=None, orient="top", offset=15, padding=0),
                 ),
                 tooltip=[
                     alt.Tooltip("서비스명:N", title="서비스명"),
