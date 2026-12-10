@@ -16,9 +16,9 @@
 ai의 제안을 통해 Altair 차트로 변경하면서 기존 정렬 깨짐 문제가 해결되기는 했지만, 그 과정에서 오름차순 정렬로 마음대로 바꾸는 등 디테일 측면에서는 약한 모습을 보임. 반복적으로 확인하듯 역시 ai가 수정한 UI 코드는 브라우저 수동 검증을 통해 확인하는 과정이 필요함을 느낌.
 - **브라우저 수동 검증 결과**:
 수정 전, `data/payment_history_raw_100_sample.csv`에 대해 분석한 bar chart의 경우 특정 필터에서 낭비 금액에 대한 내림차순 정렬이 유지되지 않는 현상을 확인함.
-![정렬이 깨지는 bar_chart](week15/screenshots/bar_chart_sort_error.png)
+![정렬이 깨지는 bar_chart](../week15/screenshots/bar_chart_sort_error.png)
 수정 후, 같은 파일에 대해 어떤 필터를 적용해도 한 번에 올바른 정렬의 차트가 나오는 것을 검증함.
-![Altair 차트로 변경](week15/screenshots/altair_chart_no_error.png)
+![Altair 차트로 변경](../week15/screenshots/altair_chart_no_error.png)
 
 ---
 
