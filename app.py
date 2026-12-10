@@ -2,6 +2,7 @@
 
 import json
 
+import altair as alt
 import streamlit as st
 
 import backend
@@ -680,17 +681,37 @@ with chart_tab:
             display_data = chart_data if show_all else chart_data.head(10)
         else:
             display_data = chart_data
-
-        st.bar_chart(
-                    display_data,
-                    x="서비스명",
-                    y=["월간 구독 비용(원)", "월간 추정 낭비 금액(원)"],
-                    y_label="금액(원)",
-                    color=["blue", "red"],
-                    horizontal=True,
-                    sort=False,
-                    stack=False,
-                )
+        
+        metric_columns = ["월간 구독 비용(원)", "월간 추정 낭비 금액(원)"]
+        service_order = display_data["서비스명"].tolist()
+        chart = (
+            alt.Chart(display_data)
+            .transform_fold(metric_columns, as_=["비용 항목", "금액"])
+            .mark_bar()
+            .encode(
+                x=alt.X("금액:Q", title="금액(원)"),
+                y=alt.Y(
+                    "서비스명:N",
+                    sort=list(reversed(service_order)),
+                    title=None,
+                ),
+                yOffset=alt.YOffset(
+                    "비용 항목:N",
+                    sort=metric_columns,
+                ),
+                color=alt.Color(
+                    "비용 항목:N",
+                    scale=alt.Scale(domain=metric_columns, range=["blue", "red"]),
+                    title=None,
+                ),
+                tooltip=[
+                    alt.Tooltip("서비스명:N", title="서비스명"),
+                    alt.Tooltip("비용 항목:N", title="비용 항목"),
+                    alt.Tooltip("금액:Q", title="금액(원)", format=",.0f"),
+                ],
+            )
+        )
+        st.altair_chart(chart, width="stretch")
 
 with detail_tab:
     st.subheader("전체 결제 내역")
