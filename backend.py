@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import inspect
+import math
 from pathlib import Path
 from typing import Any, IO
 from xmlrpc import client
@@ -319,6 +320,91 @@ def get_chart_data(filtered_df: pd.DataFrame) -> pd.DataFrame:
         .sort_values(by=["월간 추정 낭비 금액(원)", "월간 구독 비용(원)"], ascending=False)
     )
     return chart_df
+
+
+def _format_compact_chart_amount(value: float) -> str:
+    for divisor, unit in ((1e12, "조"), (1e8, "억"), (1e4, "만")):
+        if abs(value) >= divisor:
+            formatted_value = f"{value / divisor:,.1f}".rstrip("0").rstrip(".")
+            return f"≈{formatted_value}{unit}원"
+    return f"≈{value:,.0f}원"
+
+
+def prepare_chart_display_data(
+    chart_data: pd.DataFrame,
+    metric_columns: list[str],
+    show_all: bool = True,
+) -> tuple[
+    pd.DataFrame,
+    float | None,
+    list[str],
+    list[str],
+    list[tuple[str, str, str]],
+]:
+    """차트 표시용으로 금액을 펼치고 극단값의 표시 상한과 대상을 반환."""
+    display_data = chart_data if show_all else chart_data.head(10)
+    values = display_data[metric_columns].stack().dropna()
+    values = values[values.map(math.isfinite)]
+    axis_limit = None
+    if len(values) >= 4:
+        lower_quartile = values.quantile(0.25, interpolation="lower")
+        upper_quartile = values.quantile(0.75, interpolation="lower")
+        upper_fence = upper_quartile + 1.5 * (upper_quartile - lower_quartile)
+        extreme_threshold = upper_fence * 10
+        if upper_fence > 0 and values.max() > extreme_threshold:
+            normal_values = values[values <= extreme_threshold]
+            axis_limit = (
+                float(normal_values.max())
+                if not normal_values.empty
+                else float(upper_fence)
+            )
+
+    chart_data_long = display_data.melt(
+        id_vars="서비스명",
+        value_vars=metric_columns,
+        var_name="비용 항목",
+        value_name="금액",
+    )
+    chart_data_long["표시 금액"] = chart_data_long["금액"]
+    chart_data_long["초과 표시 끝"] = chart_data_long["표시 금액"]
+    chart_data_long["표시 상태"] = "전체 금액 표시"
+    chart_data_long["축 범위 초과"] = False
+    outlier_services = []
+    outlier_labels = []
+
+    if axis_limit is not None:
+        overflow_mask = chart_data_long["금액"] > axis_limit
+        chart_data_long["표시 금액"] = chart_data_long["금액"].clip(
+            upper=axis_limit
+        )
+        chart_data_long.loc[overflow_mask, "초과 표시 끝"] = axis_limit * 1.04
+        chart_data_long["표시 상태"] = chart_data_long["표시 상태"].where(
+            ~overflow_mask, "축 범위 초과"
+        )
+        chart_data_long["축 범위 초과"] = overflow_mask
+        outlier_labels = [
+            (
+                service_name,
+                metric_name,
+                _format_compact_chart_amount(amount),
+            )
+            for service_name, metric_name, amount in chart_data_long.loc[
+                overflow_mask, ["서비스명", "비용 항목", "금액"]
+            ].itertuples(index=False, name=None)
+        ]
+        outlier_services = display_data.loc[
+            display_data[metric_columns].gt(axis_limit).any(axis=1),
+            "서비스명",
+        ].tolist()
+
+    return (
+        chart_data_long,
+        axis_limit,
+        outlier_services,
+        display_data["서비스명"].tolist(),
+        outlier_labels,
+    )
+
 
 def get_duplicate_table(
         filtered_df: pd.DataFrame,
