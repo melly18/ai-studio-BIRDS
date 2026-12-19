@@ -693,14 +693,18 @@ with chart_tab:
         )
         if axis_limit is not None:
             st.warning(
-                "일부 서비스의 금액이 데이터 분포보다 크게 높아 차트 표시 범위를 "
-                "제한했습니다. 잘린 막대의 실제 금액을 툴팁에서 확인하고, 입력 금액이 "
-                f"실제 계약 금액인지 확인해 주세요. 대상 서비스: {', '.join(outlier_services)}"
+                "일부 서비스의 금액이 다른 항목들에 비해 크게 높아 그래프 길이를 일부 줄여서 "
+                "표시했습니다. **입력하신 금액이 실제 계약 금액과 일치하는지 확인해 주세요.**"
+                f"\n\n- **대상 서비스**: {', '.join(outlier_services)}"
             )
             st.caption(
-                "금색 테두리와 막대 안의 금액 라벨은 축 범위 초과를 뜻합니다. "
-                "이상치 막대는 축 끝에서 금색으로 조금 더 연장됩니다. "
-                "라벨은 단위 축약값이며, 툴팁에서 실제 금액을 확인할 수 있습니다."
+                "금색 점선 막대 안에는 간략히 줄인 금액이 표시되며, "
+                "**막대에 마우스를 올리면 정확한 실제 금액을 확인할 수 있습니다.**",
+                help=(
+                    "전체 서비스 비용의 중간 50% 분포(IQR)를 기준으로 계산한 일반 상한선(Q3 + 1.5×IQR)의 "
+                    "10배를 초과하는 금액을 이상치로 판단합니다. 나머지 서비스들의 금액 비교가 쉬워지도록 "
+                    "정상 범위의 최댓값을 기준으로 그래프 길이를 맞췄습니다."
+                )
             )
 
         x_encoding = alt.X("표시 금액:Q", title="금액(원)")
@@ -734,20 +738,20 @@ with chart_tab:
                 tooltip=[
                     alt.Tooltip("서비스명:N", title="서비스명"),
                     alt.Tooltip("비용 항목:N", title="비용 항목"),
-                    alt.Tooltip("금액:Q", title="실제 금액(원)", format=",.0f"),
-                    alt.Tooltip("표시 금액:Q", title="차트 표시 금액(원)", format=",.0f"),
-                    alt.Tooltip("표시 상태:N", title="차트 표시"),
+                    alt.Tooltip("금액:Q", title="금액(원)", format=",.0f"),
+                    alt.Tooltip("표시 상태:N", title="데이터 구분"),
                 ],
             )
         )
         if axis_limit is not None:
+            gap = axis_limit * 0.02
             overflow_borders = (
                 alt.Chart(chart_data_long)
                 .transform_filter(alt.datum["축 범위 초과"])
                 .mark_bar(
                     fillOpacity=0,
                     stroke="#fbbf24",
-                    strokeWidth=3,
+                    strokeWidth=2.5,
                     strokeDash=[4, 2],
                     clip=False,
                 )
@@ -764,37 +768,74 @@ with chart_tab:
                     tooltip=[
                         alt.Tooltip("서비스명:N", title="서비스명"),
                         alt.Tooltip("비용 항목:N", title="비용 항목"),
-                        alt.Tooltip("금액:Q", title="실제 금액(원)", format=",.0f"),
-                        alt.Tooltip("표시 금액:Q", title="차트 표시 금액(원)", format=",.0f"),
-                        alt.Tooltip("표시 상태:N", title="차트 표시"),
+                        alt.Tooltip("금액:Q", title="금액(원)", format=",.0f"),
+                        alt.Tooltip("표시 상태:N", title="데이터 구분"),
                     ],
                 )
             )
             overflow_extensions = (
                 alt.Chart(chart_data_long)
                 .transform_filter(alt.datum["축 범위 초과"])
-                .mark_bar(color="#fbbf24", clip=False)
+                .transform_calculate(
+                    ext_start=f"datum['표시 금액'] + {gap}",
+                    ext_end=f"datum['초과 표시 끝'] + {gap}",
+                )
+                .mark_bar(
+                    stroke="#fbbf24",
+                    strokeWidth=2.5,
+                    strokeDash=[4, 2],
+                    clip=False,
+                )
                 .encode(
                     x=alt.X(
-                        "표시 금액:Q",
+                        "ext_start:Q",
                         scale=alt.Scale(domain=[0, axis_limit], nice=False),
                     ),
-                    x2=alt.X2("초과 표시 끝:Q"),
+                    x2=alt.X2("ext_end:Q"),
                     y=alt.Y("서비스명:N", sort=service_order, title=None),
                     yOffset=alt.YOffset(
                         "비용 항목:N",
                         sort=metric_columns,
                     ),
+                    color=alt.Color(
+                        "비용 항목:N",
+                        scale=alt.Scale(domain=metric_columns, range=["blue", "red"]),
+                        legend=None,
+                    ),
                     tooltip=[
                         alt.Tooltip("서비스명:N", title="서비스명"),
                         alt.Tooltip("비용 항목:N", title="비용 항목"),
-                        alt.Tooltip("금액:Q", title="실제 금액(원)", format=",.0f"),
-                        alt.Tooltip("표시 금액:Q", title="차트 표시 금액(원)", format=",.0f"),
-                        alt.Tooltip("표시 상태:N", title="차트 표시"),
+                        alt.Tooltip("금액:Q", title="금액(원)", format=",.0f"),
+                        alt.Tooltip("표시 상태:N", title="데이터 구분"),
                     ],
                 )
             )
-            chart = chart + overflow_borders + overflow_extensions
+            overflow_arrow = (
+                alt.Chart(chart_data_long)
+                .transform_filter(alt.datum["축 범위 초과"])
+                .transform_calculate(gap_mid=f"datum['표시 금액'] + {gap/2}")
+                .mark_text(
+                    text="//",
+                    align="center",
+                    baseline="middle",
+                    color="#fbbf24",
+                    fontSize=15,
+                    fontWeight="bold",
+                    clip=False,
+                )
+                .encode(
+                    x=alt.X(
+                        "gap_mid:Q",
+                        scale=alt.Scale(domain=[0, axis_limit], nice=False),
+                    ),
+                    y=alt.Y("서비스명:N", sort=service_order, title=None),
+                    yOffset=alt.YOffset(
+                        "비용 항목:N",
+                        sort=metric_columns,
+                    ),
+                )
+            )
+            chart = chart + overflow_borders + overflow_extensions + overflow_arrow
             for service_name, metric_name, amount_label in outlier_labels:
                 label_filter = (
                     (alt.datum["서비스명"] == service_name)
@@ -825,14 +866,13 @@ with chart_tab:
                         tooltip=[
                             alt.Tooltip("서비스명:N", title="서비스명"),
                             alt.Tooltip("비용 항목:N", title="비용 항목"),
-                            alt.Tooltip("금액:Q", title="실제 금액(원)", format=",.0f"),
-                            alt.Tooltip("표시 금액:Q", title="차트 표시 금액(원)", format=",.0f"),
-                            alt.Tooltip("표시 상태:N", title="차트 표시"),
+                            alt.Tooltip("금액:Q", title="금액(원)", format=",.0f"),
+                            alt.Tooltip("표시 상태:N", title="데이터 구분"),
                         ],
                     )
                 )
                 chart = chart + overflow_label
-
+        chart = chart.properties(padding={"top": 0.5})
         st.altair_chart(chart, width="stretch")
 
 with detail_tab:

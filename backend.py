@@ -367,7 +367,7 @@ def prepare_chart_display_data(
     )
     chart_data_long["표시 금액"] = chart_data_long["금액"]
     chart_data_long["초과 표시 끝"] = chart_data_long["표시 금액"]
-    chart_data_long["표시 상태"] = "전체 금액 표시"
+    chart_data_long["표시 상태"] = "정상"
     chart_data_long["축 범위 초과"] = False
     outlier_services = []
     outlier_labels = []
@@ -379,7 +379,7 @@ def prepare_chart_display_data(
         )
         chart_data_long.loc[overflow_mask, "초과 표시 끝"] = axis_limit * 1.04
         chart_data_long["표시 상태"] = chart_data_long["표시 상태"].where(
-            ~overflow_mask, "축 범위 초과"
+            ~overflow_mask, "⚠️ 이상치 의심"
         )
         chart_data_long["축 범위 초과"] = overflow_mask
         outlier_labels = [
