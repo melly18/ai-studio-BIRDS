@@ -360,6 +360,28 @@ def rename_columns_for_display(df: pd.DataFrame) -> pd.DataFrame:
     }
     return df.rename(columns=rename_map)
 
+def _cleanup_text(text: str) -> str:
+    """코드 제거·치환 후 남은 빈 괄호와 잔여 기호·공백을 정리합니다."""
+    text = re.sub(r"([(\[])[ \t]*[,:\-][ \t]*", r"\1", text)  # "(, 항목)" -> "(항목)"
+    text = re.sub(r"[ \t]*[,:\-][ \t]*([)\]])", r"\1", text)  # "(항목, )" -> "(항목)"
+    text = re.sub(r"([(\[])[ \t]+", r"\1", text)              # "( 항목)" -> "(항목)"
+    text = re.sub(r"[ \t]+([)\]])", r"\1", text)              # "(항목 )" -> "(항목)"
+    text = re.sub(r"\(\s*\)|\[\s*\]", "", text)               # 빈 괄호 "()", "[]" 제거
+    text = re.sub(r"[ \t]+([.,!?])", r"\1", text)             # 문장부호 앞 공백 제거
+    text = re.sub(r"[ \t]{2,}", " ", text)                    # 연속 공백 축소 (줄바꿈 유지)
+    return text.strip()
+
+CODE_REGEX = re.compile(
+    r"(?<![A-Za-z0-9])(C-\d{2}|P\d+-S\d{2})(?![A-Za-z0-9])([ \t]*[:\-]?[ \t]*)"
+)
+
+def remove_internal_codes(text: str) -> str:
+    """LLM 출력에서 내부 코드(P1-S01 등)를 제거합니다."""
+    if not text:
+        return text
+    cleaned = CODE_REGEX.sub("", text)
+    return _cleanup_text(cleaned)
+
 
 def get_ai_reply(
     messages: dict[str, Any],
