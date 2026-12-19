@@ -1,5 +1,6 @@
+from functools import lru_cache
 from itertools import combinations
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import pandas as pd
 
@@ -172,3 +173,281 @@ def detect_duplicate_tags(clean_df: pd.DataFrame, catalog: dict) -> list[Duplica
             )
 
     return duplicate_pairs
+
+
+def simulate_cost_optimization(
+    clean_df: pd.DataFrame,
+    catalog: dict[str, Any],
+    must_keep: list[str] | None = None,
+) -> dict[str, Any]:
+    """기능 태그를 보존하는 세 가지 SaaS 비용 최적화 조합을 계산한다.
+
+    Args:
+        clean_df: 서비스명, 월 비용, 활성 사용자 수를 포함한 결제 데이터프레임.
+        catalog: ``tools`` 키에 서비스 카탈로그 목록을 담은 딕셔너리.
+        must_keep: 최적화 조합에서 반드시 유지할 SaaS 이름 목록.
+
+    Returns:
+        현재 월 비용, 안정형·실속형·미니멀형 후보 조합 및 각 조합의 비용
+        절감액을 담은 딕셔너리.
+
+    Raises:
+        TypeError: ``clean_df``가 DataFrame이 아니거나, 서비스명이 문자열이
+            아니거나, 카탈로그의 ``tools``가 리스트가 아닌 경우.
+        KeyError: 비어 있지 않은 ``clean_df``에 필요한 컬럼이 없는 경우.
+        ValueError: 카탈로그 도구로 기존 기능 태그를 모두 커버할 수 없는 경우.
+    """
+    if not isinstance(clean_df, pd.DataFrame):
+        raise TypeError("Input must be a pandas DataFrame")
+    if not isinstance(catalog, dict):
+        raise TypeError("catalog must be a dictionary")
+
+    if clean_df.empty:
+        return {
+            "current_monthly_cost_krw": 0,
+            "candidate_tools": [],
+            "pricing_simulation": [],
+        }
+
+    required_columns = {"service_name", "monthly_cost_krw", "active_users"}
+    missing_columns = required_columns.difference(clean_df.columns)
+    if missing_columns:
+        raise KeyError(f"Missing required columns: {sorted(missing_columns)}")
+
+    catalog_tools = catalog.get("tools", [])
+    if not isinstance(catalog_tools, list):
+        raise TypeError("catalog['tools'] must be a list")
+
+    catalog_entries: list[tuple[str, set[str], set[str]]] = []
+    catalog_name_to_index: dict[str, int] = {}
+    seen_catalog_names: set[str] = set()
+    for item in catalog_tools:
+        if not isinstance(item, dict):
+            continue
+
+        service_name = item.get("service_name")
+        if not isinstance(service_name, str) or not service_name.strip():
+            continue
+
+        canonical_name = service_name.strip()
+        canonical_key = canonical_name.casefold()
+        if canonical_key in seen_catalog_names:
+            continue
+
+        names = {
+            canonical_key,
+            *(
+                alias.strip().casefold()
+                for alias in _extract_string_list(item.get("aliases", []))
+            ),
+        }
+        tags = set(_extract_string_list(item.get("category_tags", [])))
+        catalog_index = len(catalog_entries)
+        catalog_entries.append((canonical_name, names, tags))
+        for name in names:
+            catalog_name_to_index.setdefault(name, catalog_index)
+        seen_catalog_names.add(canonical_key)
+
+    must_keep_keys = {
+        name.strip().casefold()
+        for name in (must_keep or [])
+        if isinstance(name, str) and name.strip()
+    }
+    must_keep_indexes = {
+        index
+        for index, (_, names, _) in enumerate(catalog_entries)
+        if not names.isdisjoint(must_keep_keys)
+    }
+
+    current_cost = 0
+    tool_order: list[str] = []
+    tool_display_names: dict[str, str] = {}
+    tool_costs: dict[str, int] = {}
+    identity_to_catalog_index: dict[str, int] = {}
+    catalog_costs: dict[int, int] = {}
+    catalog_active_users: dict[int, int] = {}
+    catalog_order: list[int] = []
+    unknown_keys: set[str] = set()
+
+    for service_name, monthly_cost, active_users in zip(
+        clean_df["service_name"],
+        clean_df["monthly_cost_krw"],
+        clean_df["active_users"],
+    ):
+        if not isinstance(service_name, str):
+            raise TypeError("service_name values must be strings")
+
+        current_cost += monthly_cost
+        normalized_name = service_name.strip().casefold()
+        catalog_index = catalog_name_to_index.get(normalized_name)
+        if catalog_index is not None:
+            identity = f"catalog:{catalog_index}"
+            if catalog_index not in catalog_costs:
+                catalog_order.append(catalog_index)
+                tool_order.append(identity)
+                tool_display_names[identity] = catalog_entries[catalog_index][0]
+                identity_to_catalog_index[identity] = catalog_index
+                catalog_costs[catalog_index] = 0
+                catalog_active_users[catalog_index] = 0
+                tool_costs[identity] = 0
+            catalog_costs[catalog_index] += monthly_cost
+            catalog_active_users[catalog_index] += active_users
+            tool_costs[identity] += monthly_cost
+        else:
+            identity = f"unknown:{normalized_name}"
+            if identity not in unknown_keys:
+                unknown_keys.add(identity)
+                tool_order.append(identity)
+                tool_display_names[identity] = service_name
+                tool_costs[identity] = 0
+            tool_costs[identity] += monthly_cost
+
+    tag_order = list(
+        dict.fromkeys(
+            tag
+            for index in catalog_order
+            for tag in catalog_entries[index][2]
+        )
+    )
+    tag_indexes = {tag: index for index, tag in enumerate(tag_order)}
+    catalog_tag_masks: dict[int, int] = {}
+    target_tag_mask = 0
+    for index in catalog_order:
+        mask = 0
+        for tag in catalog_entries[index][2]:
+            mask |= 1 << tag_indexes[tag]
+        catalog_tag_masks[index] = mask
+        target_tag_mask |= mask
+
+    mandatory_tag_mask = 0
+    for index in must_keep_indexes.intersection(catalog_order):
+        mandatory_tag_mask |= catalog_tag_masks[index]
+
+    optional_indexes = [
+        index for index in catalog_order if index not in must_keep_indexes
+    ]
+
+    def make_greedy_set(removal_order: list[int]) -> set[int]:
+        selected = set(catalog_order)
+        for index in removal_order:
+            remaining_mask = 0
+            for remaining_index in selected:
+                if remaining_index != index:
+                    remaining_mask |= catalog_tag_masks[remaining_index]
+            if remaining_mask & target_tag_mask == target_tag_mask:
+                selected.remove(index)
+        return selected
+
+    stable_removal_order = sorted(
+        optional_indexes,
+        key=lambda index: (
+            catalog_active_users[index],
+            -catalog_costs[index],
+            catalog_entries[index][0].casefold(),
+        ),
+    )
+    stable_indexes = make_greedy_set(stable_removal_order)
+
+    value_removal_order = sorted(
+        optional_indexes,
+        key=lambda index: (
+            -catalog_costs[index],
+            catalog_active_users[index],
+            catalog_entries[index][0].casefold(),
+        ),
+    )
+    value_indexes = make_greedy_set(value_removal_order)
+
+    @lru_cache(maxsize=None)
+    def minimum_cover(
+        uncovered_mask: int,
+    ) -> tuple[int, int, tuple[int, ...]] | None:
+        if uncovered_mask == 0:
+            return (0, 0, ())
+
+        uncovered_bits = [
+            bit
+            for bit in range(len(tag_order))
+            if uncovered_mask & (1 << bit)
+        ]
+        chosen_bit = min(
+            uncovered_bits,
+            key=lambda bit: sum(
+                bool(catalog_tag_masks[index] & (1 << bit))
+                for index in optional_indexes
+            ),
+        )
+        if not any(
+            catalog_tag_masks[index] & (1 << chosen_bit)
+            for index in optional_indexes
+        ):
+            return None
+
+        best_result: tuple[int, int, tuple[int, ...]] | None = None
+        for index in [
+            candidate
+            for candidate in optional_indexes
+            if catalog_tag_masks[candidate] & (1 << chosen_bit)
+        ]:
+            sub_result = minimum_cover(
+                uncovered_mask & ~catalog_tag_masks[index]
+            )
+            if sub_result is None:
+                continue
+            selected_indexes = tuple(sorted((index, *sub_result[2])))
+            result = (
+                sub_result[0] + 1,
+                sub_result[1] + catalog_costs[index],
+                selected_indexes,
+            )
+            if best_result is None or result < best_result:
+                best_result = result
+        return best_result
+
+    minimum_result = minimum_cover(target_tag_mask & ~mandatory_tag_mask)
+    if minimum_result is None:
+        raise ValueError("The catalog tags cannot be covered by the available tools")
+    minimal_indexes = must_keep_indexes.intersection(catalog_order).union(
+        minimum_result[2]
+    )
+
+    candidates = [
+        ("안정형", stable_indexes),
+        ("실속형", value_indexes),
+        ("미니멀형", minimal_indexes),
+    ]
+    candidate_tools: list[dict[str, Any]] = []
+    pricing_simulation: list[dict[str, int]] = []
+    for set_id, (title, selected_indexes) in enumerate(candidates, start=1):
+        tools: list[str] = []
+        removed: list[str] = []
+        monthly_cost = 0
+        for identity in tool_order:
+            catalog_index = identity_to_catalog_index.get(identity)
+            if catalog_index is None or catalog_index in selected_indexes:
+                tools.append(tool_display_names[identity])
+                monthly_cost += tool_costs[identity]
+            else:
+                removed.append(tool_display_names[identity])
+
+        candidate_tools.append(
+            {
+                "set_id": set_id,
+                "title": title,
+                "tools": tools,
+                "removed": removed,
+            }
+        )
+        pricing_simulation.append(
+            {
+                "set_id": set_id,
+                "monthly_cost_krw": int(monthly_cost),
+                "monthly_saving_krw": int(current_cost - monthly_cost),
+            }
+        )
+
+    return {
+        "current_monthly_cost_krw": int(current_cost),
+        "candidate_tools": candidate_tools,
+        "pricing_simulation": pricing_simulation,
+    }
