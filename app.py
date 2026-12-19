@@ -625,12 +625,17 @@ summary = backend.filter_and_summarize(clean_df, selected_dept, selected_cycle)
 filtered_df = summary["filtered_df"]
 
 col1, col2, col3 = st.columns(3)
+total_cost_text, total_cost_exact = backend._format_compact_kpi_amount(summary["total_cost"])
+wasted_cost_text, wasted_cost_exact = backend._format_compact_kpi_amount(summary["wasted_cost"])
 
 with col1:
     st.metric(
         "총 월간 구독 비용",
-        f"{summary['total_cost']:,}원",
-        help="필터링된 결제 내역의 월 환산 구독 비용 합계 (월간 = 결제 금액, 연간 = 결제 금액 ÷ 12)",
+        total_cost_text,
+        help=(
+            "필터링된 결제 내역의 월 환산 구독 비용 합계 (월간 = 결제 금액, 연간 = 결제 금액 ÷ 12)"
+            + (f"\n\n{total_cost_exact}" if total_cost_exact else "")
+        ),
     )
 
 with col2:
@@ -646,11 +651,12 @@ with col2:
 with col3:
     st.metric(
         "월간 추정 낭비 금액",
-        f"{summary['wasted_cost']:,}원",
+        wasted_cost_text,
         help=(
             "유휴 좌석에 매달 나가는 비용입니다. "
             "결제 건별 유휴 좌석 수 × (월간 구독 비용 ÷ 구매 좌석 수)를 더합니다. "
             "중복 구독과는 별개로 계산되므로, 중복이 0건이어도 유휴 좌석이 있으면 금액이 표시됩니다."
+            + (f"\n\n{wasted_cost_exact}" if wasted_cost_exact else "")
         ),
     )
 

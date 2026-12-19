@@ -330,6 +330,17 @@ def _format_compact_chart_amount(value: float) -> str:
     return f"≈{value:,.0f}원"
 
 
+def _format_compact_kpi_amount(value: int) -> tuple[str, str]:
+    """KPI 카드 금액을 표시용 문자열과 툴팁용 원금액 문구로 반환.
+
+    1억 원 미만은 기존처럼 전체 금액을 표시하고, 1억 원 이상은 카드 폭에서
+    잘리지 않도록 조·억·만 단위로 축약한 뒤 정확한 금액을 툴팁 문구로 돌려준다.
+    """
+    if abs(value) < 1e8:
+        return f"{value:,}원", ""
+    return _format_compact_chart_amount(value), f"정확한 금액: {value:,}원"
+
+
 def prepare_chart_display_data(
     chart_data: pd.DataFrame,
     metric_columns: list[str],
