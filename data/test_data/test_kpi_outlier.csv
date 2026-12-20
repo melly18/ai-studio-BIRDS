@@ -1,0 +1,6 @@
+tx_id,billing_date,service_name,department,billing_cycle,seat_count,active_users,billing_amount_krw,card_holder_pii
+TX-3001,2026-10-01,Zoom,경영지원,월간,5,4,150000,홍길동 / test01@example.com / 0000-0000-0000-0001
+TX-3002,2026-10-01,Airtable,데이터,월간,5,3,120000,김테스트 / test02@example.com / 0000-0000-0000-0002
+TX-3003,2026-10-02,Webflow,마케팅,월간,4,4,100000,이테스트 / test03@example.com / 0000-0000-0000-0003
+TX-3004,2026-10-02,ChatGPT Team,데이터,월간,5,2,130000,박테스트 / test04@example.com / 0000-0000-0000-0004
+TX-3005,2026-10-03,HyperExpensiveAI,개발,월간,10,8,999999999999999,최테스트 / test05@example.com / 0000-0000-0000-0005
