@@ -469,7 +469,7 @@ def _cleanup_text(text: str) -> str:
     return text.strip()
 
 CODE_REGEX = re.compile(
-    r"(?<![A-Za-z0-9])(C-\d{2}|P\d+-S\d{2})(?![A-Za-z0-9])([ \t]*[:\-]?[ \t]*)"
+    r"(?<![A-Za-z0-9])(C-\d{2}|P\d+-S\d{2}|P\d+-\d{2})(?![A-Za-z0-9])([ \t]*[:\-]?[ \t]*)"
 )
 
 def remove_internal_codes(text: str) -> str:
@@ -523,14 +523,16 @@ def get_ai_reply(
             continue
         used_slots.add(slot_id)
         question = {
-            "question": str(item["question"]),
+            "question": remove_internal_codes(str(item["question"])),
             "slot_id": slot_id,
-            "category": str(item.get("category", "추가 정보")),
+            "category": remove_internal_codes(str(item.get("category", "추가 정보"))),
             "priority": str(item.get("priority", "optional")),
         }
         options = item.get("options")
         if isinstance(options, list):
-            question["options"] = [str(option) for option in options]
+            question["options"] = [
+                remove_internal_codes(str(option)) for option in options
+            ]
         questions.append(question)
     return questions
 
@@ -958,7 +960,23 @@ def generate_final_report(
 
     extra_data = get_llm_summary_preview(audit_context)
     prompt = llm.build_prompt_template("report", report_state, extra_data)
-    return _call_and_parse_llm_response(prompt, llm.FinalReport)
+    report = _call_and_parse_llm_response(prompt, llm.FinalReport)
+    report["summary"] = remove_internal_codes(report["summary"])
+    for candidate in report["candidate_sets"]:
+        if not isinstance(candidate, dict):
+            continue
+        for key in ("title", "approval_summary"):
+            value = candidate.get(key)
+            if isinstance(value, str):
+                candidate[key] = remove_internal_codes(value)
+        for key in ("matching_reasons", "tradeoffs", "recommendations"):
+            values = candidate.get(key)
+            if isinstance(values, list):
+                candidate[key] = [
+                    remove_internal_codes(value) if isinstance(value, str) else value
+                    for value in values
+                ]
+    return report
 
 
 def get_token_usage() -> dict[str, Any]:
