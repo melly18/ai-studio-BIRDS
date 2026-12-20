@@ -180,16 +180,15 @@ def simulate_cost_optimization(
     catalog: dict[str, Any],
     must_keep: list[str] | None = None,
 ) -> dict[str, Any]:
-    """기능 태그를 보존하는 세 가지 SaaS 비용 최적화 조합을 계산한다.
+    """좌석 정리·최저 비용·통합 최적화 후보와 월 절감액을 계산한다.
 
     Args:
-        clean_df: 서비스명, 월 비용, 활성 사용자 수를 포함한 결제 데이터프레임.
+        clean_df: 서비스명, 좌석 수, 활성 사용자 수, 월 비용을 포함한 결제 데이터프레임.
         catalog: ``tools`` 키에 서비스 카탈로그 목록을 담은 딕셔너리.
         must_keep: 최적화 조합에서 반드시 유지할 SaaS 이름 목록.
 
     Returns:
-        현재 월 비용, 안정형·실속형·미니멀형 후보 조합 및 각 조합의 비용
-        절감액을 담은 딕셔너리.
+        현재 월 비용, 세 전략별 후보 도구·좌석 정리 내역·적합도 및 비용을 담은 딕셔너리.
 
     Raises:
         TypeError: ``clean_df``가 DataFrame이 아니거나, 서비스명이 문자열이
@@ -209,7 +208,12 @@ def simulate_cost_optimization(
             "pricing_simulation": [],
         }
 
-    required_columns = {"service_name", "monthly_cost_krw", "active_users"}
+    required_columns = {
+        "service_name",
+        "seat_count",
+        "monthly_cost_krw",
+        "active_users",
+    }
     missing_columns = required_columns.difference(clean_df.columns)
     if missing_columns:
         raise KeyError(f"Missing required columns: {sorted(missing_columns)}")
@@ -263,20 +267,26 @@ def simulate_cost_optimization(
     tool_order: list[str] = []
     tool_display_names: dict[str, str] = {}
     tool_costs: dict[str, int] = {}
+    tool_seat_counts: dict[str, int] = {}
+    tool_active_users: dict[str, int] = {}
     identity_to_catalog_index: dict[str, int] = {}
     catalog_costs: dict[int, int] = {}
     catalog_active_users: dict[int, int] = {}
     catalog_order: list[int] = []
     unknown_keys: set[str] = set()
 
-    for service_name, monthly_cost, active_users in zip(
+    for service_name, seat_count, monthly_cost, active_users in zip(
         clean_df["service_name"],
+        clean_df["seat_count"],
         clean_df["monthly_cost_krw"],
         clean_df["active_users"],
     ):
         if not isinstance(service_name, str):
             raise TypeError("service_name values must be strings")
 
+        seat_count = int(seat_count)
+        monthly_cost = int(monthly_cost)
+        active_users = int(active_users)
         current_cost += monthly_cost
         normalized_name = service_name.strip().casefold()
         catalog_index = catalog_name_to_index.get(normalized_name)
@@ -290,9 +300,13 @@ def simulate_cost_optimization(
                 catalog_costs[catalog_index] = 0
                 catalog_active_users[catalog_index] = 0
                 tool_costs[identity] = 0
+                tool_seat_counts[identity] = 0
+                tool_active_users[identity] = 0
             catalog_costs[catalog_index] += monthly_cost
             catalog_active_users[catalog_index] += active_users
             tool_costs[identity] += monthly_cost
+            tool_seat_counts[identity] += seat_count
+            tool_active_users[identity] += active_users
         else:
             identity = f"unknown:{normalized_name}"
             if identity not in unknown_keys:
@@ -300,7 +314,11 @@ def simulate_cost_optimization(
                 tool_order.append(identity)
                 tool_display_names[identity] = service_name
                 tool_costs[identity] = 0
+                tool_seat_counts[identity] = 0
+                tool_active_users[identity] = 0
             tool_costs[identity] += monthly_cost
+            tool_seat_counts[identity] += seat_count
+            tool_active_users[identity] += active_users
 
     tag_order = list(
         dict.fromkeys(
@@ -319,12 +337,49 @@ def simulate_cost_optimization(
         catalog_tag_masks[index] = mask
         target_tag_mask |= mask
 
+    duplicate_neighbors = {index: set() for index in catalog_order}
+    for first_index, second_index in combinations(catalog_order, 2):
+        if catalog_entries[first_index][2] & catalog_entries[second_index][2]:
+            duplicate_neighbors[first_index].add(second_index)
+            duplicate_neighbors[second_index].add(first_index)
+
+    minimum_cost_required_indexes = set(must_keep_indexes).intersection(catalog_order)
+    visited_indexes: set[int] = set()
+    for index in catalog_order:
+        if index in visited_indexes or not duplicate_neighbors[index]:
+            continue
+        component: set[int] = set()
+        pending = [index]
+        while pending:
+            current_index = pending.pop()
+            if current_index in component:
+                continue
+            component.add(current_index)
+            pending.extend(duplicate_neighbors[current_index] - component)
+        visited_indexes.update(component)
+        component_active_users = sum(
+            catalog_active_users[component_index]
+            for component_index in component
+        )
+        if component_active_users:
+            minimum_cost_required_indexes.update(
+                component_index
+                for component_index in component
+                if catalog_active_users[component_index] * 5
+                >= component_active_users * 3
+            )
+
     mandatory_tag_mask = 0
-    for index in must_keep_indexes.intersection(catalog_order):
+    for index in minimum_cost_required_indexes:
         mandatory_tag_mask |= catalog_tag_masks[index]
 
     optional_indexes = [
         index for index in catalog_order if index not in must_keep_indexes
+    ]
+    minimum_cost_optional_indexes = [
+        index
+        for index in catalog_order
+        if index not in minimum_cost_required_indexes
     ]
 
     def make_greedy_set(removal_order: list[int]) -> set[int]:
@@ -348,16 +403,6 @@ def simulate_cost_optimization(
     )
     stable_indexes = make_greedy_set(stable_removal_order)
 
-    value_removal_order = sorted(
-        optional_indexes,
-        key=lambda index: (
-            -catalog_costs[index],
-            catalog_active_users[index],
-            catalog_entries[index][0].casefold(),
-        ),
-    )
-    value_indexes = make_greedy_set(value_removal_order)
-
     @lru_cache(maxsize=None)
     def minimum_cover(
         uncovered_mask: int,
@@ -374,19 +419,19 @@ def simulate_cost_optimization(
             uncovered_bits,
             key=lambda bit: sum(
                 bool(catalog_tag_masks[index] & (1 << bit))
-                for index in optional_indexes
+                for index in minimum_cost_optional_indexes
             ),
         )
         if not any(
             catalog_tag_masks[index] & (1 << chosen_bit)
-            for index in optional_indexes
+            for index in minimum_cost_optional_indexes
         ):
             return None
 
         best_result: tuple[int, int, tuple[int, ...]] | None = None
         for index in [
             candidate
-            for candidate in optional_indexes
+            for candidate in minimum_cost_optional_indexes
             if catalog_tag_masks[candidate] & (1 << chosen_bit)
         ]:
             sub_result = minimum_cover(
@@ -396,8 +441,8 @@ def simulate_cost_optimization(
                 continue
             selected_indexes = tuple(sorted((index, *sub_result[2])))
             result = (
-                sub_result[0] + 1,
-                sub_result[1] + catalog_costs[index],
+                sub_result[0] + catalog_costs[index],
+                sub_result[1] + 1,
                 selected_indexes,
             )
             if best_result is None or result < best_result:
@@ -407,35 +452,94 @@ def simulate_cost_optimization(
     minimum_result = minimum_cover(target_tag_mask & ~mandatory_tag_mask)
     if minimum_result is None:
         raise ValueError("The catalog tags cannot be covered by the available tools")
-    minimal_indexes = must_keep_indexes.intersection(catalog_order).union(
-        minimum_result[2]
-    )
+    minimum_cost_indexes = minimum_cost_required_indexes.union(minimum_result[2])
+
+    seat_cleanup_trims: list[dict[str, Any]] = []
+    seat_cleanup_savings_by_identity: dict[str, int] = {}
+    total_seats = 0
+    for identity in tool_order:
+        seat_count = tool_seat_counts[identity]
+        active_users = tool_active_users[identity]
+        total_seats += seat_count
+        if active_users >= seat_count:
+            continue
+        trimmed_seats = seat_count - active_users
+        monthly_saving = int(round(
+            tool_costs[identity] * trimmed_seats / seat_count
+        ))
+        seat_cleanup_savings_by_identity[identity] = monthly_saving
+        seat_cleanup_trims.append(
+            {
+                "service": tool_display_names[identity],
+                "from_seats": seat_count,
+                "to_seats": active_users,
+                "monthly_saving_krw": monthly_saving,
+            }
+        )
 
     candidates = [
-        ("안정형", stable_indexes),
-        ("실속형", value_indexes),
-        ("미니멀형", minimal_indexes),
+        ("seat_cleanup", "seat_cleanup", set(catalog_order)),
+        ("min_cost", "min_cost", minimum_cost_indexes),
+        ("dedup_consolidation", "중복 통합형", stable_indexes),
     ]
     candidate_tools: list[dict[str, Any]] = []
     pricing_simulation: list[dict[str, int]] = []
-    for set_id, (title, selected_indexes) in enumerate(candidates, start=1):
+    total_active_users = sum(tool_active_users.values())
+    for set_id, (strategy_key, title, selected_indexes) in enumerate(
+        candidates, start=1
+    ):
         tools: list[str] = []
         removed: list[str] = []
         monthly_cost = 0
+        retained_active_users = 0
         for identity in tool_order:
             catalog_index = identity_to_catalog_index.get(identity)
             if catalog_index is None or catalog_index in selected_indexes:
                 tools.append(tool_display_names[identity])
+                retained_active_users += tool_active_users[identity]
                 monthly_cost += tool_costs[identity]
             else:
                 removed.append(tool_display_names[identity])
 
+        candidate_seat_trims: list[dict[str, Any]] = []
+        if strategy_key == "seat_cleanup":
+            monthly_cost -= sum(seat_cleanup_savings_by_identity.values())
+            candidate_seat_trims = seat_cleanup_trims
+            fit_percent = (
+                int(round(sum(
+                    trim["from_seats"] - trim["to_seats"]
+                    for trim in seat_cleanup_trims
+                ) * 100 / total_seats))
+                if total_seats
+                else 0
+            )
+        else:
+            savings_percent = (
+                (current_cost - monthly_cost) * 100 / current_cost
+                if current_cost
+                else 100
+            )
+            if strategy_key == "min_cost":
+                fit_percent = int(round(savings_percent))
+            else:
+                active_user_retention = (
+                    retained_active_users * 100 / total_active_users
+                    if total_active_users
+                    else 100
+                )
+                fit_percent = int(round(
+                    (active_user_retention + savings_percent) / 2
+                ))
+
         candidate_tools.append(
             {
                 "set_id": set_id,
+                "strategy_key": strategy_key,
                 "title": title,
                 "tools": tools,
                 "removed": removed,
+                "seat_trims": candidate_seat_trims,
+                "fit_percent": fit_percent,
             }
         )
         pricing_simulation.append(

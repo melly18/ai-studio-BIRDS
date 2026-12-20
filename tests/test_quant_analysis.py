@@ -406,16 +406,19 @@ def _cost_optimization_sample() -> tuple[pd.DataFrame, dict]:
     return clean_df, catalog
 
 
-def test_simulate_cost_optimization_builds_stable_and_value_sets():
+def test_simulate_cost_optimization_builds_three_strategy_candidates():
     clean_df, catalog = _cost_optimization_sample()
 
     result = simulate_cost_optimization(clean_df, catalog)
 
     candidates = {candidate["title"]: candidate for candidate in result["candidate_tools"]}
-    assert set(candidates) == {"안정형", "실속형", "미니멀형"}
+    assert set(candidates) == {"seat_cleanup", "min_cost", "중복 통합형"}
+    assert candidates["seat_cleanup"]["strategy_key"] == "seat_cleanup"
+    assert candidates["min_cost"]["strategy_key"] == "min_cost"
+    assert candidates["중복 통합형"]["strategy_key"] == "dedup_consolidation"
 
-    stable_tools = set(candidates["안정형"]["tools"])
-    value_tools = set(candidates["실속형"]["tools"])
+    stable_tools = set(candidates["중복 통합형"]["tools"])
+    value_tools = set(candidates["min_cost"]["tools"])
     jira = clean_df[clean_df["service_name"].str.strip().str.casefold() == "jira"].iloc[0]
     linear = clean_df[
         clean_df["service_name"].str.strip().str.casefold() == "linear"
@@ -454,18 +457,12 @@ def test_simulate_cost_optimization_builds_stable_and_value_sets():
         )
         assert original_tags <= covered_tags
 
-    minimal_tools = set(candidates["미니멀형"]["tools"])
-    assert minimal_tools == {
-        "Figma",
-        "Notion",
-        "Asana",
-        "Jira",
-        "Canva",
-        "Microsoft Teams",
-    }
-    assert len(minimal_tools) == min(
-        len(candidate["tools"]) for candidate in candidates.values()
-    )
+    seat_cleanup = candidates["seat_cleanup"]
+    assert seat_cleanup["removed"] == []
+    assert seat_cleanup["seat_trims"]
+    assert seat_cleanup["fit_percent"] > 0
+    assert candidates["min_cost"]["seat_trims"] == []
+    assert candidates["중복 통합형"]["seat_trims"] == []
 
 
 def test_simulate_cost_optimization_saving_matches_set_id():
@@ -497,6 +494,80 @@ def test_simulate_cost_optimization_empty_df_returns_zero():
         "candidate_tools": [],
         "pricing_simulation": [],
     }
+
+
+def test_simulate_cost_optimization_trims_seats_at_csv_unit_cost():
+    clean_df = pd.DataFrame([{
+        "service_name": "Tool A",
+        "seat_count": 10,
+        "active_users": 6,
+        "monthly_cost_krw": 100000,
+    }])
+    catalog = {"tools": [{
+        "service_name": "Tool A",
+        "aliases": [],
+        "category_tags": ["chat"],
+    }]}
+
+    result = simulate_cost_optimization(clean_df, catalog)
+
+    seat_candidate = result["candidate_tools"][0]
+    pricing = result["pricing_simulation"][0]
+    assert seat_candidate["seat_trims"] == [{
+        "service": "Tool A",
+        "from_seats": 10,
+        "to_seats": 6,
+        "monthly_saving_krw": 40000,
+    }]
+    assert seat_candidate["fit_percent"] == 40
+    assert pricing["monthly_cost_krw"] == 60000
+    assert pricing["monthly_saving_krw"] == 40000
+
+
+def test_min_cost_keeps_tools_with_at_least_sixty_percent_active_users():
+    clean_df = pd.DataFrame([
+        {
+            "service_name": "Higher Usage",
+            "seat_count": 10,
+            "active_users": 6,
+            "monthly_cost_krw": 100000,
+        },
+        {
+            "service_name": "Lower Cost",
+            "seat_count": 10,
+            "active_users": 4,
+            "monthly_cost_krw": 10000,
+        },
+    ])
+    catalog = {"tools": [
+        {
+            "service_name": "Higher Usage",
+            "aliases": [],
+            "category_tags": ["chat"],
+        },
+        {
+            "service_name": "Lower Cost",
+            "aliases": [],
+            "category_tags": ["chat"],
+        },
+    ]}
+
+    result = simulate_cost_optimization(clean_df, catalog)
+
+    minimum_cost = next(
+        candidate
+        for candidate in result["candidate_tools"]
+        if candidate["strategy_key"] == "min_cost"
+    )
+    assert minimum_cost["tools"] == ["Higher Usage"]
+    assert minimum_cost["removed"] == ["Lower Cost"]
+
+
+def test_simulate_cost_optimization_requires_seat_count():
+    clean_df, catalog = _cost_optimization_sample()
+
+    with pytest.raises(KeyError, match="seat_count"):
+        simulate_cost_optimization(clean_df.drop(columns=["seat_count"]), catalog)
 
 
 def test_simulate_cost_optimization_keeps_must_keep_and_uncataloged_tools():
