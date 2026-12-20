@@ -205,18 +205,20 @@ week13/ · week14/ · week15/               주차별 과제 제출 산출물 �
 
 | 함수명 | 책임 (한 문장) | 입력 | 출력 | LLM 목 | 예외·경계 처리 |
 | :--- | :--- | :--- | :--- | :---: | :--- |
-| **`simulate_cost_optimization(clean_df: pd.DataFrame, catalog: dict[str, Any], must_keep: list[str] \| None = None) -> dict[str, Any]`** | 현재 월 비용과, 기능 태그를 잃지 않는 도구 해지·교체 조합별 월 비용·절감액을 Python으로 계산한다. | 정제 DataFrame, SaaS 카탈로그, 유지 필수 도구 목록 | `current_monthly_cost_krw`, `candidate_tools`, `pricing_simulation` | 아니오 | 빈 DataFrame → `0`·빈 리스트, `must_keep` 도구는 해지·교체 대상에서 제외, 카탈로그 미등록 도구는 현재 비용 유지(해지·교체 대상에서 제외) |
+| **`simulate_cost_optimization(clean_df: pd.DataFrame, catalog: dict[str, Any], must_keep: list[str] \| None = None) -> dict[str, Any]`** | 좌석 정리·최저 비용·통합 최적화 세 전략의 월 비용·절감액·목표 적합도를 Python으로 계산한다. | `service_name`, `seat_count`, `active_users`, `monthly_cost_krw`가 있는 정제 DataFrame, SaaS 카탈로그, 유지 필수 도구 목록 | `current_monthly_cost_krw`, `candidate_tools`, `pricing_simulation` | 아니오 | 빈 DataFrame → `0`·빈 리스트, `must_keep` 도구 및 미등록 도구 유지, 비어 있지 않은 입력에 필수 열 누락 → `KeyError` |
 
 **반환 구조** (키 이름은 `core/template.py` report 지시문의 `candidate_tools`·`pricing_simulation`과 동일)
 
 | 키 | 타입 | 내부 키 | 설명 |
 | :--- | :--- | :--- | :--- |
 | `current_monthly_cost_krw` | `int` | — | 현재 구독 중인 전체 도구의 월 비용 합계 |
-| `candidate_tools` | `list[dict]` | `set_id: int`, `title: str`, `tools: list[str]`, `removed: list[str]` | 후보 조합 (최대 3개). `title`은 `"안정형"`(겹치는 태그는 `active_users`가 많은 도구 유지) / `"실속형"`(겹치는 태그는 월 비용이 낮은 도구 유지) |
+| `candidate_tools` | `list[dict]` | `set_id: int`, `strategy_key: str`, `title: str`, `tools: list[str]`, `removed: list[str]`, `seat_trims: list[dict]`, `fit_percent: int` | `"seat_cleanup"`은 중복 태그와 무관하게 모든 도구를 유지하고 활성 사용자 수까지 좌석을 줄인다. `"min_cost"`는 월 비용이 최소가 되도록 기능 태그를 보존하며, 중복 연결 그룹의 활성 사용자 비율이 60% 이상인 도구와 `must_keep` 도구를 반드시 유지한다. `"중복 통합형"`(`dedup_consolidation`)은 기존 안정형 기준(활성 사용자가 적은 도구부터 제거)을 사용한다. |
 | `pricing_simulation` | `list[dict]` | `set_id: int`, `monthly_cost_krw: int`, `monthly_saving_krw: int` | `set_id`로 `candidate_tools`와 1:1 연결, `monthly_saving_krw = current_monthly_cost_krw - monthly_cost_krw` |
 
 **설계 원칙**
-- 조합 후에도 기존 도구들이 가진 **기능 태그(`category_tags`)가 하나도 사라지지 않아야** 후보로 인정한다.
+- `seat_cleanup`은 `monthly_cost_krw / seat_count`를 좌석당 월 비용으로 보고 정리 좌석 수만큼 차감한다. `seat_trims`는 `service`, `from_seats`, `to_seats`, `monthly_saving_krw`를 기록한다.
+- `min_cost`와 `dedup_consolidation`은 조합 후에도 기존 도구들의 **기능 태그(`category_tags`)가 하나도 사라지지 않아야** 후보로 인정한다.
+- `fit_percent`는 `seat_cleanup`의 좌석 감축률, `min_cost`의 월 비용 절감률, `dedup_consolidation`의 활성 사용자 유지율과 월 비용 절감률 평균으로 계산한다.
 - `tools`·`removed`는 JSON 직렬화를 위해 `set`이 아닌 `list[str]`로 반환한다.
 - 수치는 Python이 전부 계산하고, LLM은 이 결과를 받아 근거·장단점 서술만 담당한다 (LLM의 수치 재계산 금지).
 - 단위 테스트 명세(정상 2·경계 1·예외 1)는 5-4 매핑표에 연결한다.
@@ -379,16 +381,15 @@ R1~R4는 12주차 교차 테스트에서 받은 피드백 중 화면 흐름에 �
 | `core.pipeline.run_pipeline_from_data` | `tests/test_integration.py` (5) | 정제→분석→요약→LLM 파이프라인 종단 통합 2케이스 및 어댑터 검증 |
 | **합계** | **9개 파일 102건** | **101 passed, 1 skipped** |
 
-#### Must 3 `simulate_cost_optimization` 예정 테스트 (15주차 `tests/test_quant_analysis.py`에 추가)
+#### `simulate_cost_optimization` 테스트 (`tests/test_quant_analysis.py`)
 
-3-2 Must 3 명세의 예외·경계 동작을 그대로 테스트로 옮겼다. 구현 전이라 현재 합계에는 포함하지 않는다. C1 진행 중 B1(장형욱)과 합의한 두 가지를 기대값에 반영했다: ① `tools`·`removed`는 `set`이 아닌 `list[str]`로 반환하고, 순서가 달라도 통과하도록 정렬 후 비교한다. ② 안정형 기준은 `seat_count`가 아닌 `active_users`다.
-
-| 구분 | 예정 테스트 | 입력 | 기대 결과 |
+| 구분 | 테스트 | 입력 | 기대 결과 |
 | :---: | :--- | :--- | :--- |
-| 정상 | `test_simulate_cost_optimization_builds_stable_and_value_sets` | 기능 태그가 겹치는 도구 2개 + 카탈로그 (예: ClickUp 20석·활성 12명, Notion 15석·활성 15명) | `"안정형"`은 `active_users`가 많은 도구 유지(예: Notion 유지, ClickUp 해지), `"실속형"`은 월 비용이 낮은 도구 유지, 조합 후 기능 태그 손실 0개 |
-| 정상 | `test_simulate_cost_optimization_saving_matches_set_id` | 위와 같은 입력 | `pricing_simulation`과 `candidate_tools`의 `set_id` 1:1 일치, `monthly_saving_krw = current_monthly_cost_krw - monthly_cost_krw` |
-| 경계 | `test_simulate_cost_optimization_empty_df_returns_zero` | 빈 DataFrame | `current_monthly_cost_krw = 0`, `candidate_tools`·`pricing_simulation` 빈 리스트 |
-| 예외 | `test_simulate_cost_optimization_keeps_must_keep_and_uncataloged_tools` | `must_keep=["Slack"]`, 카탈로그 미등록 도구 포함 | `must_keep` 도구와 미등록 도구는 `removed`에 없음, 미등록 도구 비용은 현재 비용에 그대로 포함 |
+| 정상 | `test_simulate_cost_optimization_builds_three_strategy_candidates` | 태그가 중복되는 서비스 여러 개 | 세 전략·키·도구 선택, 태그 보존, 좌석 정리 목록 확인 |
+| 정상 | `test_simulate_cost_optimization_trims_seats_at_csv_unit_cost` | 좌석 10, 활성 사용자 6, 월 비용 100,000원 | 4석 감축, 좌석당 10,000원, 절감액 40,000원 |
+| 정상 | `test_min_cost_keeps_tools_with_at_least_sixty_percent_active_users` | 중복 태그 도구 중 하나가 그룹 활성 사용자의 60% | 해당 도구는 더 저렴한 대체 도구가 있어도 `min_cost`에 유지 |
+| 경계 | `test_simulate_cost_optimization_empty_df_returns_zero` | 빈 DataFrame | `current_monthly_cost_krw = 0`, 후보·가격 시뮬레이션 빈 리스트 |
+| 예외 | `test_simulate_cost_optimization_requires_seat_count` | `seat_count` 누락 | `KeyError` |
 
 ---
 
