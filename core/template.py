@@ -100,7 +100,6 @@ _REPORT_INSTRUCTIONS = """\
   - min_cost: 중복 통합과 좌석 감축을 함께 적용해 비용을 최소화한다.
 - 개념 설명은 matching_reasons 첫 항목에 쓴다.
 - must_keep 도구는 해지·교체 대상으로 제안하지 않는다.
-- contract_warnings가 있는 툴은 해당 주의 문구를 포함한다.
 - 각 후보 세트에 matching_reasons(장점·선택 이유), tradeoffs, recommendations를 포함한다.
 - title은 기업 상황(팀 규모, 주 업무, 절감 방향)을 반영한 맞춤형 제목으로 쓴다.
   "균형형"처럼 어느 회사에나 붙는 일반 이름만 쓰지 않는다.
