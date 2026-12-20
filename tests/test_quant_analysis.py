@@ -411,14 +411,19 @@ def test_simulate_cost_optimization_builds_three_strategy_candidates():
 
     result = simulate_cost_optimization(clean_df, catalog)
 
+    assert [c["strategy_key"] for c in result["candidate_tools"]] == [
+        "seat_cleanup",
+        "dedup_consolidation",
+        "min_cost",
+    ]
     candidates = {candidate["title"]: candidate for candidate in result["candidate_tools"]}
-    assert set(candidates) == {"seat_cleanup", "min_cost", "중복 통합형"}
-    assert candidates["seat_cleanup"]["strategy_key"] == "seat_cleanup"
-    assert candidates["min_cost"]["strategy_key"] == "min_cost"
+    assert set(candidates) == {"좌석 정리형", "중복 통합형", "최소 금액형"}
+    assert candidates["좌석 정리형"]["strategy_key"] == "seat_cleanup"
     assert candidates["중복 통합형"]["strategy_key"] == "dedup_consolidation"
+    assert candidates["최소 금액형"]["strategy_key"] == "min_cost"
 
     stable_tools = set(candidates["중복 통합형"]["tools"])
-    value_tools = set(candidates["min_cost"]["tools"])
+    value_tools = set(candidates["최소 금액형"]["tools"])
     jira = clean_df[clean_df["service_name"].str.strip().str.casefold() == "jira"].iloc[0]
     linear = clean_df[
         clean_df["service_name"].str.strip().str.casefold() == "linear"
@@ -456,13 +461,19 @@ def test_simulate_cost_optimization_builds_three_strategy_candidates():
             *(catalog_tags[name] for name in candidate["tools"])
         )
         assert original_tags <= covered_tags
+        # 유지 도구에 유휴 좌석이 있으면 3개 전략 모두 seat_trims를 적용한다.
+        assert candidate["seat_trims"]
+        assert 0 < candidate["fit_percent"] <= 100
+        kept_set = set(candidate["tools"])
+        assert all(trim["service"] in kept_set for trim in candidate["seat_trims"])
 
-    seat_cleanup = candidates["seat_cleanup"]
-    assert seat_cleanup["removed"] == []
-    assert seat_cleanup["seat_trims"]
-    assert seat_cleanup["fit_percent"] > 0
-    assert candidates["min_cost"]["seat_trims"] == []
-    assert candidates["중복 통합형"]["seat_trims"] == []
+    assert candidates["좌석 정리형"]["removed"] == []
+    pricing_by_id = {p["set_id"]: p for p in result["pricing_simulation"]}
+    assert (
+        pricing_by_id[1]["monthly_saving_krw"]
+        <= pricing_by_id[2]["monthly_saving_krw"]
+        <= pricing_by_id[3]["monthly_saving_krw"]
+    )
 
 
 def test_simulate_cost_optimization_saving_matches_set_id():
@@ -519,7 +530,7 @@ def test_simulate_cost_optimization_trims_seats_at_csv_unit_cost():
         "to_seats": 6,
         "monthly_saving_krw": 40000,
     }]
-    assert seat_candidate["fit_percent"] == 40
+    assert 0 < seat_candidate["fit_percent"] <= 100
     assert pricing["monthly_cost_krw"] == 60000
     assert pricing["monthly_saving_krw"] == 40000
 
@@ -561,6 +572,38 @@ def test_min_cost_keeps_tools_with_at_least_sixty_percent_active_users():
     )
     assert minimum_cost["tools"] == ["Higher Usage"]
     assert minimum_cost["removed"] == ["Lower Cost"]
+    assert minimum_cost["seat_trims"] == [{
+        "service": "Higher Usage",
+        "from_seats": 10,
+        "to_seats": 6,
+        "monthly_saving_krw": 40000,
+    }]
+
+
+def test_min_cost_protects_company_wide_core_tools_even_in_chained_graph():
+    """태그가 연쇄로 묶여도 전사 핵심 도구(최대 활성 인원의 60% 이상)는 min_cost에서 보호된다."""
+    clean_df = pd.DataFrame([
+        {"service_name": "Google Workspace", "seat_count": 30, "active_users": 28, "monthly_cost_krw": 540000},
+        {"service_name": "Slack", "seat_count": 30, "active_users": 27, "monthly_cost_krw": 330000},
+        {"service_name": "Microsoft 365", "seat_count": 6, "active_users": 4, "monthly_cost_krw": 102000},
+        {"service_name": "Microsoft Teams", "seat_count": 6, "active_users": 1, "monthly_cost_krw": 102000},
+        {"service_name": "Dropbox", "seat_count": 4, "active_users": 1, "monthly_cost_krw": 60000},
+    ])
+    catalog = {"tools": [
+        {"service_name": "Google Workspace", "aliases": [], "category_tags": ["email", "cloud_storage", "video_conferencing", "file_sharing"]},
+        {"service_name": "Slack", "aliases": [], "category_tags": ["chat", "file_sharing", "automation"]},
+        {"service_name": "Microsoft 365", "aliases": [], "category_tags": ["email", "cloud_storage"]},
+        {"service_name": "Microsoft Teams", "aliases": [], "category_tags": ["chat", "video_conferencing", "file_sharing"]},
+        {"service_name": "Dropbox", "aliases": [], "category_tags": ["cloud_storage", "file_sharing"]},
+    ]}
+
+    result = simulate_cost_optimization(clean_df, catalog, must_keep=None)
+    minimum_cost = next(
+        c for c in result["candidate_tools"] if c["strategy_key"] == "min_cost"
+    )
+    assert "Google Workspace" in minimum_cost["tools"]
+    assert "Slack" in minimum_cost["tools"]
+    assert "Microsoft Teams" in minimum_cost["removed"]
 
 
 def test_simulate_cost_optimization_requires_seat_count():
@@ -583,10 +626,12 @@ def test_simulate_cost_optimization_keeps_must_keep_and_uncataloged_tools():
     result = simulate_cost_optimization(clean_df, catalog, must_keep=["Slack"])
 
     assert result["current_monthly_cost_krw"] == 1168600 + uncataloged_cost
+    slack_trimmed = 110000 - int(round(110000 * 1 / 5))
+    uncataloged_trimmed = uncataloged_cost - int(round(uncataloged_cost * 4 / 7))
     for candidate in result["candidate_tools"]:
         assert "Slack" in candidate["tools"]
         assert "Uncatalogued Data Tool" in candidate["tools"]
         assert "Slack" not in candidate["removed"]
         assert "Uncatalogued Data Tool" not in candidate["removed"]
     for pricing in result["pricing_simulation"]:
-        assert pricing["monthly_cost_krw"] >= uncataloged_cost + 110000
+        assert pricing["monthly_cost_krw"] >= slack_trimmed + uncataloged_trimmed

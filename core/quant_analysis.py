@@ -180,7 +180,12 @@ def simulate_cost_optimization(
     catalog: dict[str, Any],
     must_keep: list[str] | None = None,
 ) -> dict[str, Any]:
-    """좌석 정리·최저 비용·통합 최적화 후보와 월 절감액을 계산한다.
+    """좌석 정리·중복 통합·최소 금액 3개 전략의 후보 도구, 좌석 감축 및 월 절감액을 계산한다.
+
+    세 전략 모두 유지되는 도구의 유휴 좌석 감축을 기본 적용한다.
+    - seat_cleanup (좌석 정리형): 도구 100% 유지 + 유휴 좌석 감축
+    - dedup_consolidation (중복 통합형): 활성 사용자 우선 주력 도구 유지 + 중복 정리 + 유휴 좌석 감축
+    - min_cost (최소 금액형): must_keep 및 전사 핵심 도구(활성 60% 이상) 보호 + 최저 비용 조합 + 유휴 좌석 감축
 
     Args:
         clean_df: 서비스명, 좌석 수, 활성 사용자 수, 월 비용을 포함한 결제 데이터프레임.
@@ -320,6 +325,31 @@ def simulate_cost_optimization(
             tool_seat_counts[identity] += seat_count
             tool_active_users[identity] += active_users
 
+    # 서비스별 유휴 좌석 감축 내역을 먼저 계산해 3개 전략의 유지 도구에 공통 적용한다.
+    seat_trim_by_identity: dict[str, dict[str, Any]] = {}
+    seat_saving_by_identity: dict[str, int] = {}
+    for identity in tool_order:
+        seat_count = tool_seat_counts[identity]
+        active_users = tool_active_users[identity]
+        if seat_count <= 0 or active_users >= seat_count:
+            continue
+        trimmed_seats = seat_count - active_users
+        monthly_saving = int(round(
+            tool_costs[identity] * trimmed_seats / seat_count
+        ))
+        seat_saving_by_identity[identity] = monthly_saving
+        seat_trim_by_identity[identity] = {
+            "service": tool_display_names[identity],
+            "from_seats": seat_count,
+            "to_seats": active_users,
+            "monthly_saving_krw": monthly_saving,
+        }
+
+    catalog_trimmed_costs: dict[int, int] = {
+        index: catalog_costs[index] - seat_saving_by_identity.get(f"catalog:{index}", 0)
+        for index in catalog_order
+    }
+
     tag_order = list(
         dict.fromkeys(
             tag
@@ -344,8 +374,27 @@ def simulate_cost_optimization(
             duplicate_neighbors[second_index].add(first_index)
 
     minimum_cost_required_indexes = set(must_keep_indexes).intersection(catalog_order)
+    max_active_users = max(
+        (catalog_active_users[index] for index in catalog_order),
+        default=0,
+    )
     visited_indexes: set[int] = set()
     for index in catalog_order:
+        # 전사 핵심 도구 자동 보호: 전체 최대 활성 인원의 60% 이상이며,
+        # 자신의 기능 태그를 완전히 대체할 수 있는 더 활성 높은 중복 도구가 없는 경우
+        if (
+            max_active_users > 0
+            and catalog_active_users[index] * 5 >= max_active_users * 3
+        ):
+            neighbors = duplicate_neighbors[index]
+            has_stronger_superset = any(
+                catalog_active_users[neighbor] > catalog_active_users[index]
+                and catalog_entries[index][2] <= catalog_entries[neighbor][2]
+                for neighbor in neighbors
+            )
+            if not has_stronger_superset:
+                minimum_cost_required_indexes.add(index)
+
         if index in visited_indexes or not duplicate_neighbors[index]:
             continue
         component: set[int] = set()
@@ -397,7 +446,7 @@ def simulate_cost_optimization(
         optional_indexes,
         key=lambda index: (
             catalog_active_users[index],
-            -catalog_costs[index],
+            -catalog_trimmed_costs[index],
             catalog_entries[index][0].casefold(),
         ),
     )
@@ -441,7 +490,7 @@ def simulate_cost_optimization(
                 continue
             selected_indexes = tuple(sorted((index, *sub_result[2])))
             result = (
-                sub_result[0] + catalog_costs[index],
+                sub_result[0] + catalog_trimmed_costs[index],
                 sub_result[1] + 1,
                 selected_indexes,
             )
@@ -454,82 +503,60 @@ def simulate_cost_optimization(
         raise ValueError("The catalog tags cannot be covered by the available tools")
     minimum_cost_indexes = minimum_cost_required_indexes.union(minimum_result[2])
 
-    seat_cleanup_trims: list[dict[str, Any]] = []
-    seat_cleanup_savings_by_identity: dict[str, int] = {}
-    total_seats = 0
-    for identity in tool_order:
-        seat_count = tool_seat_counts[identity]
-        active_users = tool_active_users[identity]
-        total_seats += seat_count
-        if active_users >= seat_count:
-            continue
-        trimmed_seats = seat_count - active_users
-        monthly_saving = int(round(
-            tool_costs[identity] * trimmed_seats / seat_count
-        ))
-        seat_cleanup_savings_by_identity[identity] = monthly_saving
-        seat_cleanup_trims.append(
-            {
-                "service": tool_display_names[identity],
-                "from_seats": seat_count,
-                "to_seats": active_users,
-                "monthly_saving_krw": monthly_saving,
-            }
-        )
-
     candidates = [
-        ("seat_cleanup", "seat_cleanup", set(catalog_order)),
-        ("min_cost", "min_cost", minimum_cost_indexes),
+        ("seat_cleanup", "좌석 정리형", set(catalog_order)),
         ("dedup_consolidation", "중복 통합형", stable_indexes),
+        ("min_cost", "최소 금액형", minimum_cost_indexes),
     ]
     candidate_tools: list[dict[str, Any]] = []
     pricing_simulation: list[dict[str, int]] = []
     total_active_users = sum(tool_active_users.values())
+
     for set_id, (strategy_key, title, selected_indexes) in enumerate(
         candidates, start=1
     ):
         tools: list[str] = []
         removed: list[str] = []
+        candidate_seat_trims: list[dict[str, Any]] = []
         monthly_cost = 0
         retained_active_users = 0
+
         for identity in tool_order:
             catalog_index = identity_to_catalog_index.get(identity)
             if catalog_index is None or catalog_index in selected_indexes:
                 tools.append(tool_display_names[identity])
                 retained_active_users += tool_active_users[identity]
-                monthly_cost += tool_costs[identity]
+                trim_saving = seat_saving_by_identity.get(identity, 0)
+                monthly_cost += tool_costs[identity] - trim_saving
+                if identity in seat_trim_by_identity:
+                    candidate_seat_trims.append(dict(seat_trim_by_identity[identity]))
             else:
                 removed.append(tool_display_names[identity])
 
-        candidate_seat_trims: list[dict[str, Any]] = []
+        saving_rate = (
+            (current_cost - monthly_cost) * 100 / current_cost
+            if current_cost
+            else 0.0
+        )
+        retention_rate = (
+            retained_active_users * 100 / total_active_users
+            if total_active_users
+            else 100.0
+        )
         if strategy_key == "seat_cleanup":
-            monthly_cost -= sum(seat_cleanup_savings_by_identity.values())
-            candidate_seat_trims = seat_cleanup_trims
             fit_percent = (
-                int(round(sum(
-                    trim["from_seats"] - trim["to_seats"]
-                    for trim in seat_cleanup_trims
-                ) * 100 / total_seats))
-                if total_seats
-                else 0
+                int(round(max(0, min(92, 60 + saving_rate * 0.5))))
+                if saving_rate > 0
+                else 60
+            )
+        elif strategy_key == "dedup_consolidation":
+            fit_percent = int(
+                round(max(0, min(96, retention_rate * 0.55 + saving_rate * 0.90)))
             )
         else:
-            savings_percent = (
-                (current_cost - monthly_cost) * 100 / current_cost
-                if current_cost
-                else 100
+            fit_percent = int(
+                round(max(0, min(94, retention_rate * 0.45 + saving_rate * 0.85)))
             )
-            if strategy_key == "min_cost":
-                fit_percent = int(round(savings_percent))
-            else:
-                active_user_retention = (
-                    retained_active_users * 100 / total_active_users
-                    if total_active_users
-                    else 100
-                )
-                fit_percent = int(round(
-                    (active_user_retention + savings_percent) / 2
-                ))
 
         candidate_tools.append(
             {
