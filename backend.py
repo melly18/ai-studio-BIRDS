@@ -339,6 +339,17 @@ def _format_compact_chart_amount(value: float) -> str:
     return f"≈{value:,.0f}원"
 
 
+def _format_compact_kpi_amount(value: int) -> tuple[str, str]:
+    """KPI 카드 금액을 표시용 문자열과 툴팁용 원금액 문구로 반환.
+
+    1억 원 미만은 기존처럼 전체 금액을 표시하고, 1억 원 이상은 카드 폭에서
+    잘리지 않도록 조·억·만 단위로 축약한 뒤 정확한 금액을 툴팁 문구로 돌려준다.
+    """
+    if abs(value) < 1e8:
+        return f"{value:,}원", ""
+    return _format_compact_chart_amount(value), f"정확한 금액: {value:,}원"
+
+
 def prepare_chart_display_data(
     chart_data: pd.DataFrame,
     metric_columns: list[str],
@@ -467,7 +478,7 @@ def _cleanup_text(text: str) -> str:
     return text.strip()
 
 CODE_REGEX = re.compile(
-    r"(?<![A-Za-z0-9])(C-\d{2}|P\d+-S\d{2})(?![A-Za-z0-9])([ \t]*[:\-]?[ \t]*)"
+    r"(?<![A-Za-z0-9])(C-\d{2}|P\d+-S\d{2}|P\d+-\d{2})(?![A-Za-z0-9])([ \t]*[:\-]?[ \t]*)"
 )
 
 def remove_internal_codes(text: str) -> str:
@@ -646,14 +657,16 @@ def get_ai_reply(
             continue
         used_slots.add(slot_id)
         question: dict[str, Any] = {
-            "question": str(item["question"]),
+            "question": remove_internal_codes(str(item["question"])),
             "slot_id": slot_id,
-            "category": str(item.get("category", "추가 정보")),
+            "category": remove_internal_codes(str(item.get("category", "추가 정보"))),
             "priority": str(item.get("priority", "optional")),
         }
         options = item.get("options")
         if isinstance(options, list):
-            question["options"] = [str(option) for option in options]
+            question["options"] = [
+                remove_internal_codes(str(option)) for option in options
+            ]
         if slot_id in multi_select_slots:
             question["multi_select"] = True
         questions.append(question)
@@ -1185,6 +1198,21 @@ def generate_final_report(
     extra_data = get_llm_summary_preview(audit_context)
     prompt = llm.build_prompt_template("report", report_state, extra_data)
     report = _call_and_parse_llm_response(prompt, llm.FinalReport)
+    report["summary"] = remove_internal_codes(report["summary"])
+    for candidate in report["candidate_sets"]:
+        if not isinstance(candidate, dict):
+            continue
+        for key in ("title", "approval_summary"):
+            value = candidate.get(key)
+            if isinstance(value, str):
+                candidate[key] = remove_internal_codes(value)
+        for key in ("matching_reasons", "tradeoffs", "recommendations"):
+            values = candidate.get(key)
+            if isinstance(values, list):
+                candidate[key] = [
+                    remove_internal_codes(value) if isinstance(value, str) else value
+                    for value in values
+                ]
     return _merge_simulation_into_report(report, extra_data)
 
 
