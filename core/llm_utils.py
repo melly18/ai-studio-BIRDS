@@ -298,8 +298,30 @@ def build_prompt_template(
     )
 
 load_dotenv()
-USE_MOCK = os.getenv("USE_MOCK", "true").lower() == "true" # .env로 전환
-LLM_MODEL = os.getenv("LLM_MODEL", "claude-haiku-5-5")
+
+
+def _get_secret_value(key: str) -> str | None:
+    """Streamlit Cloud Secrets에 해당 키가 있으면 반환하고, 로컬/pytest 환경에서는 None을 반환한다."""
+    try:
+        import streamlit as st
+
+        if key in st.secrets:
+            value = st.secrets[key]
+            return str(value) if value is not None else None
+    except Exception:
+        return None
+    return None
+
+
+def _get_config(key: str, default: str) -> str:
+    secret_val = _get_secret_value(key)
+    if secret_val is not None:
+        return secret_val
+    return os.getenv(key, default)
+
+
+USE_MOCK = _get_config("USE_MOCK", "true").lower() == "true" # .env로 전환
+LLM_MODEL = _get_config("LLM_MODEL", "claude-haiku-5-5")
 
 def _call_llm_request_mock(prompt: str) -> str:
     """
@@ -378,7 +400,7 @@ def _call_llm_request_mock(prompt: str) -> str:
     if "PROMPT_PURPOSE=context" in prompt:
         return json.dumps(
             {
-                 "process_code": "[MOCK] P3",
+                 "process_codes": ["P3"],
                 "summary": "[MOCK] 문서와 프로젝트 관리 업무의 현재 상태를 정리했습니다.",
                 "filled_slots": {},
                 "missing_slots": ["C-01", "C-02", "C-03", "C-04"],
@@ -486,10 +508,14 @@ def call_llm_request(
     if USE_MOCK:
             return _call_llm_request_mock(prompt)
     load_dotenv(override=True) # .env 파일을 환경 변수로 로드
-    client = anthropic.Anthropic(  # ANTHROPIC_API_KEY를 환경에서 자동 인식
-        timeout=anthropic.Timeout(60.0, connect=5.0),  # 응답 60초, 연결 5초 (기본 10분 대기 방지)
-        max_retries=0,  # 재시도는 backend._call_with_retry 한 곳에서만 관리
-    )
+    client_kwargs: dict[str, Any] = {
+        "timeout": anthropic.Timeout(60.0, connect=5.0),  # 응답 60초, 연결 5초 (기본 10분 대기 방지)
+        "max_retries": 0,  # 재시도는 backend._call_with_retry 한 곳에서만 관리
+    }
+    secret_api_key = _get_secret_value("ANTHROPIC_API_KEY")
+    if secret_api_key:
+        client_kwargs["api_key"] = secret_api_key
+    client = anthropic.Anthropic(**client_kwargs)
     system_blocks, user_text = _split_system_and_user(prompt, slot_schema)
     response = client.messages.create(
     model=LLM_MODEL,

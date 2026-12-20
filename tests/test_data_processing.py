@@ -1,7 +1,8 @@
+import json
 from pathlib import Path
 import pytest
 import pandas as pd
-from core.data_processing import load_billing_csv, load_saas_catalog, mask_pii_data
+from core.data_processing import load_billing_csv, load_saas_catalog, load_static_json, mask_pii_data
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT_DIR / "data"
@@ -177,3 +178,25 @@ def test_mask_pii_exception_empty_df():
     result = mask_pii_data(df)
     assert len(result) == 0
     assert "card_holder_pii" in result.columns
+
+
+def test_load_static_json_slot_schema_and_errors(tmp_path):
+    # 정상: 실제 slot_schema.json → 한글이 유지된 JSON 문자열
+    result = load_static_json(str(DATA_DIR / "slot_schema.json"))
+    assert isinstance(result, str)
+    assert {"processes", "slots"} <= set(json.loads(result))
+    assert "팀 규모" in result and "\\u" not in result
+
+    # 예외 1: 경로가 str이 아님(Path 객체)
+    with pytest.raises(TypeError):
+        load_static_json(DATA_DIR / "slot_schema.json")
+
+    # 예외 2: 파일 없음
+    with pytest.raises(FileNotFoundError):
+        load_static_json(str(tmp_path / "missing.json"))
+
+    # 예외 3: 깨진 JSON
+    broken = tmp_path / "broken.json"
+    broken.write_text('{"required": [', encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_static_json(str(broken))
