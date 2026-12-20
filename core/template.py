@@ -96,8 +96,8 @@ _REPORT_INSTRUCTIONS = """\
   도구명·N·M·X는 반드시 seat_trims와 removed의 값을 그대로 쓴다)
 - 각 후보 세트는 strategy_key에 따라 개념과 다른 안과의 차이를 설명한다.
   - seat_cleanup: 도구는 모두 유지하고 쓰지 않는 좌석만 줄인다.
-  - dedup_consolidation: 기능이 겹치는 도구를 하나로 통합해 해지한다.
-  - min_cost: 중복 통합과 좌석 감축을 함께 적용해 비용을 최소화한다.
+  - dedup_consolidation: 활성 사용자가 많은 주력 도구를 중심으로 중복을 통합하고, 유지 도구의 유휴 좌석도 함께 줄인다.
+  - min_cost: 전사 핵심·필수 유지 도구를 보호하면서 비용 우선으로 중복을 정리하고, 유지 도구의 유휴 좌석까지 줄여 비용을 최소화한다.
 - 개념 설명은 matching_reasons 첫 항목에 쓴다.
 - must_keep 도구는 해지·교체 대상으로 제안하지 않는다.
 - 각 후보 세트에 matching_reasons(장점·선택 이유), tradeoffs, recommendations를 포함한다.
