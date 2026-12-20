@@ -266,3 +266,83 @@ def test_call_llm_request_sends_system_and_user(monkeypatch):
     assert captured["messages"][0]["role"] == "user"
     assert "CURRENT_STATE (정리된 상태 JSON)" in user_content
     assert "출력 형식:" not in user_content
+
+
+# ---------------------------------------------------------------------------
+# output_config(Structured Outputs) 선택 인자 및 CandidateSet 검증
+# ---------------------------------------------------------------------------
+
+from core.schema import FinalReport
+
+
+def _patch_fake_client(monkeypatch, captured):
+    class FakeMessages:
+        def create(self, **kwargs):
+            captured.update(kwargs)
+            usage = type("U", (), {"input_tokens": 1, "output_tokens": 1})()
+            block = type("B", (), {"type": "text", "text": "{}"})()
+            return type("R", (), {"usage": usage, "content": [block], "model": "fake"})()
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            self.messages = FakeMessages()
+
+    monkeypatch.setattr(llm_utils, "USE_MOCK", False)
+    monkeypatch.setattr(llm_utils, "load_dotenv", lambda **_kwargs: None)
+    monkeypatch.setattr(llm_utils.anthropic, "Anthropic", FakeClient)
+
+
+def test_call_llm_request_output_schema_optional(monkeypatch):
+    captured = {}
+    _patch_fake_client(monkeypatch, captured)
+
+    llm_utils.call_llm_request(_question_prompt(), '{"slots":{}}')
+    assert captured["output_config"] is llm_utils.anthropic.NOT_GIVEN
+
+    captured.clear()
+    llm_utils.call_llm_request(
+        _question_prompt(), '{"slots":{}}', output_schema=llm_utils.REPORT_OUTPUT_SCHEMA
+    )
+    assert captured["output_config"] == {
+        "format": {"type": "json_schema", "schema": llm_utils.REPORT_OUTPUT_SCHEMA}
+    }
+
+
+def _candidate(**overrides):
+    candidate = {
+        "set_id": 1,
+        "title": "디자인팀 중복 툴 정리안",
+        "fit_percent": 94,
+        "monthly_cost_krw": 100000,
+        "monthly_saving_krw": 50000,
+        "matching_reasons": ["이유"],
+        "tradeoffs": [],
+        "recommendations": [],
+        "approval_summary": "요약",
+    }
+    candidate.update(overrides)
+    return candidate
+
+
+def test_final_report_validates_candidate_set_keys():
+    ok = json.dumps({"summary": "- 요약", "candidate_sets": [_candidate()]}, ensure_ascii=False)
+    assert parse_and_validate_json(ok, FinalReport)["candidate_sets"][0]["set_id"] == 1
+
+    extra = json.dumps({"summary": "- 요약", "candidate_sets": [_candidate(장점=["x"])]}, ensure_ascii=False)
+    with pytest.raises(ValueError):
+        parse_and_validate_json(extra, FinalReport)
+
+    missing = _candidate()
+    del missing["approval_summary"]
+    with pytest.raises(ValueError):
+        parse_and_validate_json(json.dumps({"summary": "- 요약", "candidate_sets": [missing]}), FinalReport)
+
+
+def test_report_output_schema_matches_typed_dicts():
+    from core.schema import CandidateSet
+
+    schema = llm_utils.REPORT_OUTPUT_SCHEMA
+    item = schema["properties"]["candidate_sets"]["items"]
+    assert set(schema["required"]) == set(FinalReport.__annotations__)
+    assert set(item["required"]) == set(CandidateSet.__annotations__)
+    assert set(item["properties"]) == set(CandidateSet.__annotations__)

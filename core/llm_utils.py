@@ -43,6 +43,40 @@ PromptPurpose = Literal["question", "context", "report"]
 # 프롬프트를 system(지시)과 user(데이터)로 나누는 구분자
 USER_DATA_SEPARATOR = "<<<USER_DATA>>>"
 
+# output_config(Structured Outputs)용 리포트 JSON 스키마. core.schema.FinalReport와 키를 맞춘다.
+_STR_LIST = {"type": "array", "items": {"type": "string"}}
+REPORT_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "candidate_sets": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "set_id": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "fit_percent": {"type": "integer"},
+                    "monthly_cost_krw": {"type": "integer"},
+                    "monthly_saving_krw": {"type": "integer"},
+                    "matching_reasons": _STR_LIST,
+                    "tradeoffs": _STR_LIST,
+                    "recommendations": _STR_LIST,
+                    "approval_summary": {"type": "string"},
+                },
+                "required": [
+                    "set_id", "title", "fit_percent", "monthly_cost_krw",
+                    "monthly_saving_krw", "matching_reasons", "tradeoffs",
+                    "recommendations", "approval_summary",
+                ],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["summary", "candidate_sets"],
+    "additionalProperties": False,
+}
+
 
 def _validate_typed_dict_keys(value: Any, schema: Any, path: str) -> None:
     """
@@ -430,11 +464,17 @@ def _split_system_and_user(
     return system_blocks, user_text.strip()
 
 
-def call_llm_request(prompt: str, slot_schema: str) -> str:
+def call_llm_request(
+    prompt: str,
+    slot_schema: str,
+    output_schema: dict[str, Any] | None = None,
+) -> str:
     """
     요청된 프롬프트를 LLM에 전달하고 응답을 반환한다. 현재는 모의 응답을 반환하도록 설정되어 있다.
     Args:
         prompt (str): LLM에 전달할 프롬프트 문자열.
+        output_schema: JSON 스키마 dict. 주어지면 ``output_config``로 응답 구조를 강제한다.
+            ``None``이면 기존처럼 강제 없이 호출한다. Mock 모드에서는 무시된다.
     Returns:
         str: LLM의 응답 문자열.
     Raises:
@@ -457,6 +497,11 @@ def call_llm_request(prompt: str, slot_schema: str) -> str:
     thinking={"type": "disabled"},
     system=system_blocks or anthropic.NOT_GIVEN,
     messages=[{"role": "user", "content": user_text}],
+    output_config=(
+        {"format": {"type": "json_schema", "schema": output_schema}}
+        if output_schema is not None
+        else anthropic.NOT_GIVEN
+    ),
     )
     log_usage(response)
     text_parts = [block.text for block in response.content if block.type == "text"]
