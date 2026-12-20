@@ -91,3 +91,16 @@
   2. 3-3 표의 `can_finish_now`를 선택/확장 키 열로 이동하고, 4-1 텍스트 흐름도를 실제 `flowchart_final.png` 이미지 + 5종 예외 분기 요약으로 교체.
   3. 실행 코드는 루트에 유지하고 제출 산출물 사본만 `week13/`·`week14/`·`week15/`에 정리해 배포·링크 무결성과 조교님 안내를 동시 충족.
 - **검증 및 판단 메모**: C1(3장)·C2(2·5장)·B2(플로우차트·세션 키) PR 및 산출물을 1:1 교차 검수하여 14주차 제출 체크리스트 11개 항목 전수 충족을 확인함.
+
+## [2026-12-20] 설문 12문항 간소화·필수 유지 도구·복수 선택 및 Must 3 리포트 UI 개편 (담당: 강규민)
+- **대상 모듈**: `data/slot_schema.json`, `core/llm_utils.py`, `backend.py`, `app.py`, `tests/test_backend_conversation.py` / **관련 커밋**: `4faf73c` -> `337526d`
+- **초기 프롬프트(요지)**: 교차 테스트 트리아지(T-01~T-05, Issue #9) 반영을 위해 ① 설문을 최대 12문항(3페이지 × 4문항)으로 간소화하고 CSV 감지 시 `C-02` 자동 채움, ② 설문 시작 화면에 필수 유지 도구(`must_keep`) 다중 선택 추가, ③ 핵심 슬롯 14종 복수 선택(`multi_select`) 지원, ④ Must 3 리포트 카드 UI(1순위 배지·연간 절감 `delta`·Before→After 포트폴리오 표·단위 버그 수정) 및 비용 시뮬레이션 결합 구조 구현을 지시함.
+- **AI 생성 결과(요지)**: `slot_schema.json` 14종에 `multi_select: true`를 추가하고, `backend.py`에 라운드로빈 12문항 선별·`build_cost_simulation()`·`_merge_simulation_into_report()`를 구현함. `app.py`에 `must_keep` `st.pills`, 설문 진행률 바, 복수 선택 `st.pills`, 리포트 카드 UI 개편 코드를 생성하고, `core/llm_utils.py`에 `st.secrets` 우선 조회와 Mock `P1-S01~05` 질문을 추가함.
+- **발견한 문제(취약점·오류·품질)**:
+  1) `core/llm_utils.py`의 공용 Mock 응답에 `P1-S01~05`를 추가하자 기존 통합 테스트(`tests/test_integration.py::test_run_pipeline_from_data_case_2`)가 고정 8문항(`C-01`~`C-08`) 완전 일치(`==`) 검증에서 실패함.
+  2) 프롬프트 내 `"P1-S0` 문자열 유무로 조건 분기하는 1차 수정도 `initial_state`에 해당 문자열이 포함되어 동일하게 실패함.
+  3) `main`에 먼저 병합된 PR #16(KPI 축약)·PR #17(`remove_internal_codes` 출력 연결)을 병합할 때 `backend.py`의 `get_ai_reply()`·`generate_final_report()`에서 충돌 발생.
+- **수정 보완 내역**:
+  1) `core/llm_utils.py` 공용 Mock은 기존 8문항 원본 그대로 복원하고, 2페이지(`P1-S01~04`) 검증만 `tests/test_backend_conversation.py` 내부 `monkeypatch`로 격리해 타 모듈 통합 테스트 계약을 보존함.
+  2) `origin/main` 병합 시 `get_ai_reply()`와 `generate_final_report()`에서 PR #17의 `remove_internal_codes` 정제와 PR #18의 `multi_select`·`_merge_simulation_into_report` 결합 로직이 함께 동작하도록 수동 통합함.
+- **검증 및 판단 메모**: 병합 후 `python -m pytest -v` **110 passed, 1 skipped** 통과 확인. 공용 Mock은 여러 팀원의 회귀 테스트가 공유하므로, 신규 기능 테스트는 공용 픽스처를 바꾸기보다 단위 테스트 내부 `monkeypatch`로 격리하는 편이 안전함을 확인함.

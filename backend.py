@@ -40,7 +40,9 @@ WORK_TYPE_PROCESS_CODES = {
 }
 PROCESS_SLOT_COUNTS = {"P1": 10, "P2": 9, "P3": 10, "P4": 11, "P5": 12}
 COMMON_SLOT_IDS = [f"C-{index:02d}" for index in range(1, 9)]
-MAX_QUESTIONS_PER_PAGE = 5
+CORE_COMMON_SLOT_IDS = ["C-01", "C-03", "C-04", "C-05"]
+MAX_QUESTIONS_PER_PAGE = 4
+MAX_SURVEY_SLOTS = 12
 
 
 class LLMResponseError(ValueError):
@@ -226,6 +228,12 @@ def run_audit_from_df(
         qa.detect_duplicate_tags, masked_df, catalog
     )
 
+    available_services = (
+        sorted(masked_df[SERVICE_COL].dropna().astype(str).unique().tolist())
+        if SERVICE_COL in masked_df.columns
+        else []
+    )
+
     return {
         "clean_df": masked_df,
         "clean_warnings": clean_warnings,
@@ -234,6 +242,7 @@ def run_audit_from_df(
         "seat_leakage": seat_leakage,
         "duplicate_tags": duplicate_tags,
         "billing_summary": _build_billing_summary(masked_df),
+        "available_services": available_services,
         "llm_questions": {
             "round_number": 1,
             "questions": [],
@@ -480,6 +489,130 @@ def remove_internal_codes(text: str) -> str:
     return _cleanup_text(cleaned)
 
 
+def _load_slot_schema_dict(schema_path: str = DEFAULT_SCHEMA_PATH) -> dict[str, Any]:
+    """slot_schema.json을 딕셔너리로 읽는다. 파일이 없으면 빈 딕셔너리를 반환한다."""
+    try:
+        return json.loads(dp.load_static_json(schema_path))
+    except (FileNotFoundError, ValueError, TypeError):
+        return {}
+
+
+def get_multi_select_slots(schema_path: str = DEFAULT_SCHEMA_PATH) -> set[str]:
+    """복수 선택(multi_select=true)으로 지정된 슬롯 ID 집합을 반환한다."""
+    schema = _load_slot_schema_dict(schema_path)
+    slots = schema.get("slots", {})
+    if not isinstance(slots, dict):
+        return set()
+    return {
+        str(slot_id)
+        for slot_id, meta in slots.items()
+        if isinstance(meta, dict) and meta.get("multi_select") is True
+    }
+
+
+def _extract_detected_services(audit_result: dict[str, Any] | None) -> list[str]:
+    """감사 결과(clean_df / available_services / billing_summary)에서 서비스 목록을 추출한다."""
+    if not isinstance(audit_result, dict):
+        return []
+
+    available = audit_result.get("available_services")
+    if isinstance(available, list) and available:
+        return sorted({str(item).strip() for item in available if str(item).strip()})
+
+    clean_df = audit_result.get("clean_df")
+    if isinstance(clean_df, pd.DataFrame) and not clean_df.empty and SERVICE_COL in clean_df.columns:
+        return sorted(
+            {
+                str(item).strip()
+                for item in clean_df[SERVICE_COL].dropna().tolist()
+                if str(item).strip()
+            }
+        )
+
+    billing_summary = audit_result.get("billing_summary")
+    if isinstance(billing_summary, dict):
+        by_dept = billing_summary.get("by_department", {})
+        if isinstance(by_dept, dict):
+            services: set[str] = set()
+            for dept_info in by_dept.values():
+                if isinstance(dept_info, dict):
+                    for svc in dept_info.get("services", []):
+                        if isinstance(svc, str) and svc.strip():
+                            services.add(svc.strip())
+            if services:
+                return sorted(services)
+    return []
+
+
+def get_survey_service_options(audit_result: dict[str, Any] | None) -> list[str]:
+    """설문 시작 화면의 필수 유지 도구(must_keep) 선택용 서비스 목록을 반환한다."""
+    return _extract_detected_services(audit_result)
+
+
+def _select_survey_slots(
+    process_codes: list[str],
+    *,
+    include_c02: bool,
+    schema_path: str = DEFAULT_SCHEMA_PATH,
+) -> list[str]:
+    """공통 핵심 슬롯과 선택 업무의 required 슬롯을 라운드로빈으로 최대 12개까지 선별한다."""
+    selected = (
+        ["C-01", "C-02", "C-03", "C-04", "C-05"]
+        if include_c02
+        else list(CORE_COMMON_SLOT_IDS)
+    )
+    schema = _load_slot_schema_dict(schema_path)
+    slots_meta = schema.get("slots", {}) if isinstance(schema, dict) else {}
+
+    per_process_required: list[list[str]] = []
+    for code in process_codes:
+        if isinstance(slots_meta, dict) and slots_meta:
+            required = [
+                str(slot_id)
+                for slot_id, meta in slots_meta.items()
+                if isinstance(meta, dict)
+                and meta.get("scope") == code
+                and meta.get("priority") == "required"
+            ]
+        else:
+            count = min(4, PROCESS_SLOT_COUNTS.get(code, 0))
+            required = [f"{code}-S{idx:02d}" for idx in range(1, count + 1)]
+        per_process_required.append(required)
+
+    idx = 0
+    while len(selected) < MAX_SURVEY_SLOTS:
+        added_any = False
+        for req_list in per_process_required:
+            if idx < len(req_list) and len(selected) < MAX_SURVEY_SLOTS:
+                slot_id = req_list[idx]
+                if slot_id not in selected:
+                    selected.append(slot_id)
+                added_any = True
+        if not added_any:
+            break
+        idx += 1
+
+    return selected[:MAX_SURVEY_SLOTS]
+
+
+def build_cost_simulation(
+    clean_df: pd.DataFrame | None,
+    must_keep: list[str] | None = None,
+    catalog_path: str = DEFAULT_CATALOG_PATH,
+) -> dict[str, Any]:
+    """core.quant_analysis.simulate_cost_optimization()을 안전하게 호출해 비용 시뮬레이션 결과를 반환한다."""
+    if (
+        clean_df is None
+        or not isinstance(clean_df, pd.DataFrame)
+        or clean_df.empty
+        or not hasattr(qa, "simulate_cost_optimization")
+    ):
+        return {}
+    catalog = dp.load_saas_catalog(catalog_path)
+    result = qa.simulate_cost_optimization(clean_df, catalog, must_keep=must_keep)
+    return _to_json_safe(result)
+
+
 def get_ai_reply(
     messages: dict[str, Any],
     audit_context: dict[str, Any] | None = None,
@@ -514,6 +647,7 @@ def get_ai_reply(
     )
     batch = _call_and_parse_llm_response(prompt, llm.QuestionBatch)
 
+    multi_select_slots = get_multi_select_slots()
     returned_items = batch.get("questions", [])
     questions: list[dict[str, Any]] = []
     used_slots: set[str] = set()
@@ -522,7 +656,7 @@ def get_ai_reply(
         if slot_id not in missing_slot_set or slot_id in used_slots:
             continue
         used_slots.add(slot_id)
-        question = {
+        question: dict[str, Any] = {
             "question": remove_internal_codes(str(item["question"])),
             "slot_id": slot_id,
             "category": remove_internal_codes(str(item.get("category", "추가 정보"))),
@@ -533,6 +667,8 @@ def get_ai_reply(
             question["options"] = [
                 remove_internal_codes(str(option)) for option in options
             ]
+        if slot_id in multi_select_slots:
+            question["multi_select"] = True
         questions.append(question)
     return questions
 
@@ -541,8 +677,13 @@ def initialize_chat(
     audit_result: dict[str, Any],
     session_id: str,
     work_types: list[str],
+    must_keep: list[str] | None = None,
 ) -> dict[str, Any]:
-    """선택한 업무 프로세스에 맞는 대화 상태를 만들고 질문 생성은 지연한다."""
+    """선택한 업무 프로세스에 맞는 대화 상태를 만들고 질문 생성은 지연한다.
+
+    CSV에서 서비스 목록이 감지되면 C-02(현재 사용 도구)를 자동 채움하고,
+    공통 핵심 4개 + 선택 업무 required 슬롯을 라운드로빈으로 최대 12개까지 선별한다.
+    """
     if not work_types:
         raise ValueError("주 업무를 하나 이상 선택해야 합니다.")
 
@@ -555,24 +696,41 @@ def initialize_chat(
     if unsupported_types:
         raise ValueError(f"지원하지 않는 주 업무입니다: {unsupported_types}")
 
+    normalized_must_keep = list(
+        dict.fromkeys(
+            name.strip()
+            for name in (must_keep or [])
+            if isinstance(name, str) and name.strip()
+        )
+    )
     process_codes = list(dict.fromkeys(
         WORK_TYPE_PROCESS_CODES[work_type]
         for work_type in selected_work_types
     ))
-    missing_slots = list(COMMON_SLOT_IDS)
-    for process_code in process_codes:
-        missing_slots.extend(
-            f"{process_code}-S{index:02d}"
-            for index in range(1, PROCESS_SLOT_COUNTS[process_code] + 1)
-        )
+
+    detected_services = _extract_detected_services(audit_result)
+    filled_slots: dict[str, Any] = {}
+    if detected_services:
+        filled_slots["C-02"] = {
+            "value": ", ".join(detected_services),
+            "source": "csv",
+            "evidence": f"CSV 결제 내역 자동 추출 ({len(detected_services)}개 서비스)",
+            "round_number": 0,
+        }
+    missing_slots = _select_survey_slots(
+        process_codes,
+        include_c02=not bool(detected_services),
+    )
 
     state: dict[str, Any] = {
         "session_id": session_id,
         "round_number": 1,
         "process_codes": process_codes,
         "selected_work_types": selected_work_types,
-        "filled_slots": {},
+        "must_keep": normalized_must_keep,
+        "filled_slots": filled_slots,
         "missing_slots": missing_slots,
+        "total_target_slots": len(missing_slots),
         "skipped_slots": [],
         "question_history": [],
         "answer_history": [],
@@ -580,11 +738,25 @@ def initialize_chat(
         "current_questions": [],
         "end_reason": None,
     }
-    audit_context = _to_json_safe({
+    raw_audit_context: dict[str, Any] = {
         "seat_leakage": audit_result.get("seat_leakage", []),
         "duplicate_tags": audit_result.get("duplicate_tags", []),
         "billing_summary": audit_result.get("billing_summary", {}),
-    })
+    }
+    simulation = build_cost_simulation(
+        audit_result.get("clean_df"),
+        must_keep=normalized_must_keep,
+    )
+    if simulation:
+        raw_audit_context["current_monthly_cost_krw"] = simulation.get(
+            "current_monthly_cost_krw", 0
+        )
+        raw_audit_context["candidate_tools"] = simulation.get("candidate_tools", [])
+        raw_audit_context["pricing_simulation"] = simulation.get(
+            "pricing_simulation", []
+        )
+
+    audit_context = _to_json_safe(raw_audit_context)
     return {
         "state": state,
         "questions": [],
@@ -916,23 +1088,88 @@ def get_llm_summary_preview(audit_context: dict[str, Any] | None) -> dict[str, A
     """LLM에 실제로 전송되는 분석 요약(extra_data)을 그대로 반환한다.
 
     원본 CSV 행은 포함하지 않고 Pandas 집계 결과(유휴 좌석 누수, 중복 기능 태그,
-    부서별 비용 요약)만 담으며, card_holder_pii 등 PII 키는 제거한다. generate_final_report도 이 함수의
-    결과를 그대로 전송하므로 화면에 보이는 내용과 실제 전송 내용이 항상 같다.
+    부서별 비용 요약, 비용 시뮬레이션)만 담으며, card_holder_pii 등 PII 키는 제거한다.
+    generate_final_report도 이 함수의 결과를 그대로 전송하므로 화면에 보이는 내용과
+    실제 전송 내용이 항상 같다.
 
     Args:
         audit_context: run_audit_from_df 결과 또는 initialize_chat의 audit_context.
 
     Returns:
-        {"seat_leakage": [...], "duplicate_tags": [...], "billing_summary": {...}}
-        형태의 JSON 직렬화 가능한 dict.
+        JSON 직렬화 가능한 요약 dict.
     """
     context = audit_context or {}
-    summary = {
+    summary: dict[str, Any] = {
         "seat_leakage": context.get("seat_leakage", []),
         "duplicate_tags": context.get("duplicate_tags", []),
         "billing_summary": context.get("billing_summary", {}),
     }
+    for sim_key in (
+        "current_monthly_cost_krw",
+        "candidate_tools",
+        "pricing_simulation",
+    ):
+        if sim_key in context:
+            summary[sim_key] = context[sim_key]
     return _strip_pii(_to_json_safe(summary))
+
+
+def _merge_simulation_into_report(
+    report: dict[str, Any],
+    extra_data: dict[str, Any],
+) -> dict[str, Any]:
+    """Python 비용 시뮬레이션 수치·포트폴리오 변경 내역을 최종 리포트 카드에 정확히 결합한다."""
+    candidate_tools = extra_data.get("candidate_tools")
+    pricing_simulation = extra_data.get("pricing_simulation")
+    if not isinstance(candidate_tools, list) or not isinstance(pricing_simulation, list):
+        return report
+    if not candidate_tools and not pricing_simulation:
+        return report
+
+    current_cost = extra_data.get("current_monthly_cost_krw")
+    tools_by_id = {
+        item.get("set_id"): item
+        for item in candidate_tools
+        if isinstance(item, dict) and item.get("set_id") is not None
+    }
+    pricing_by_id = {
+        item.get("set_id"): item
+        for item in pricing_simulation
+        if isinstance(item, dict) and item.get("set_id") is not None
+    }
+
+    merged = deepcopy(report)
+    candidate_sets = merged.get("candidate_sets")
+    if not isinstance(candidate_sets, list):
+        return merged
+
+    for idx, candidate in enumerate(candidate_sets):
+        if not isinstance(candidate, dict):
+            continue
+        set_id = candidate.get("set_id")
+        tool_info = tools_by_id.get(set_id)
+        if tool_info is None and idx < len(candidate_tools):
+            tool_info = candidate_tools[idx]
+            set_id = tool_info.get("set_id")
+        price_info = pricing_by_id.get(set_id)
+        if price_info is None and idx < len(pricing_simulation):
+            price_info = pricing_simulation[idx]
+
+        if isinstance(price_info, dict):
+            if "monthly_cost_krw" in price_info:
+                candidate["monthly_cost_krw"] = price_info["monthly_cost_krw"]
+            if "monthly_saving_krw" in price_info:
+                candidate["monthly_saving_krw"] = price_info["monthly_saving_krw"]
+        if isinstance(current_cost, (int, float)):
+            candidate["current_monthly_cost_krw"] = int(current_cost)
+        if isinstance(tool_info, dict):
+            for field in ("tools", "removed", "seat_trims", "strategy_key"):
+                if field in tool_info:
+                    candidate[field] = deepcopy(tool_info[field])
+            if not candidate.get("title") and tool_info.get("title"):
+                candidate["title"] = tool_info["title"]
+
+    return merged
 
 
 def generate_final_report(
@@ -946,7 +1183,7 @@ def generate_final_report(
     Args:
         state: 챗봇에서 누적된 ConversationState. 챗봇을 건너뛰어 None이거나 비어 있으면
             기본 상태로 폴백한다.
-        audit_context: 분석 요약 원천(seat_leakage, duplicate_tags).
+        audit_context: 분석 요약 원천(seat_leakage, duplicate_tags, billing_summary, 시뮬레이션).
 
     Returns:
         FinalReport 스키마(summary, candidate_sets)를 따르는 dict.
@@ -976,7 +1213,7 @@ def generate_final_report(
                     remove_internal_codes(value) if isinstance(value, str) else value
                     for value in values
                 ]
-    return report
+    return _merge_simulation_into_report(report, extra_data)
 
 
 def get_token_usage() -> dict[str, Any]:

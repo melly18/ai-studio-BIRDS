@@ -30,7 +30,7 @@ def first_page(use_mock_llm):
 
 
 def test_initialize_chat_deduplicates_work_types():
-    """정상: 업무 유형 중복은 제거한다."""
+    """정상: 업무 유형 중복 제거, C-02 CSV 자동 채움, 최대 12문항 상한 및 must_keep을 반영한다."""
     audit_result = {
         "seat_leakage": [{"service_name": "Slack", "inactive_seats": 5, "wasted_spend": 55000}],
         "duplicate_tags": [{"tools": ["Figma", "Miro"], "common_tags": ["prototyping", "whiteboarding"]}],
@@ -41,18 +41,69 @@ def test_initialize_chat_deduplicates_work_types():
         audit_result,
         "session-1",
         ["개발", "디자인", "개발"],
+        must_keep=["Slack", "Slack", "  Notion  "],
     )
 
     state = chat["state"]
     assert state["process_codes"] == ["P1", "P2"]
     assert state["selected_work_types"] == ["개발", "디자인"]
-    assert state["missing_slots"][:8] == backend.COMMON_SLOT_IDS
-    assert len(state["missing_slots"]) == 8 + 10 + 9
+    assert state["must_keep"] == ["Slack", "Notion"]
+    assert "C-02" in state["filled_slots"]
+    assert state["filled_slots"]["C-02"]["source"] == "csv"
+    assert "C-02" not in state["missing_slots"]
+    assert state["missing_slots"][:4] == backend.CORE_COMMON_SLOT_IDS
+    assert len(state["missing_slots"]) <= backend.MAX_SURVEY_SLOTS
+    assert state["missing_slots"] == [
+        "C-01", "C-03", "C-04", "C-05",
+        "P1-S01", "P2-S01", "P1-S02", "P2-S02",
+        "P1-S03", "P2-S03", "P1-S04", "P2-S04",
+    ]
     assert state["current_questions"] == []
     assert chat["questions"] == []
     assert chat["audit_context"]["seat_leakage"][0]["inactive_seats"] == 5
     assert chat["audit_context"]["duplicate_tags"][0]["tools"] == ["Figma", "Miro"]
     assert chat["audit_context"]["billing_summary"]["by_department"]["개발"]["services"] == ["Slack", "Figma", "Miro", "GitHub", "Jira"]
+
+
+def test_initialize_chat_caps_all_work_types_at_max_slots():
+    """경계: 5개 업무를 모두 선택해도 missing_slots는 최대 12개(3페이지)를 넘지 않는다."""
+    chat = backend.initialize_chat(
+        {
+            "billing_summary": {
+                "total_monthly_krw": 100000,
+                "by_department": {"전사": {"total_krw": 100000, "services": ["Slack"]}},
+            }
+        },
+        "session-all",
+        ["개발", "디자인", "문서/PM", "세일즈", "경영지원"],
+    )
+
+    state = chat["state"]
+    assert len(state["missing_slots"]) == backend.MAX_SURVEY_SLOTS
+    assert state["missing_slots"][:4] == backend.CORE_COMMON_SLOT_IDS
+    assert set(["P1-S01", "P2-S01", "P3-S01", "P4-S01", "P5-S01"]).issubset(
+        state["missing_slots"]
+    )
+
+
+def test_initialize_chat_keeps_c02_when_no_csv_services_exist():
+    """경계: 감사 결과에 서비스 목록이 없으면 C-02를 자동 채움하지 않고 질문 목록에 유지한다."""
+    chat = backend.initialize_chat({}, "session-empty", ["개발"])
+    state = chat["state"]
+
+    assert "C-02" not in state["filled_slots"]
+    assert "C-02" in state["missing_slots"]
+    assert len(state["missing_slots"]) <= backend.MAX_SURVEY_SLOTS
+
+
+def test_get_multi_select_slots_includes_key_slots():
+    """정상: slot_schema.json에서 복수 선택(multi_select=true) 슬롯을 로드한다."""
+    multi_slots = backend.get_multi_select_slots()
+
+    assert "C-04" in multi_slots
+    assert "C-05" in multi_slots
+    assert "P3-S02" in multi_slots
+    assert "C-01" not in multi_slots
 
 
 @pytest.mark.parametrize("work_types", [[], ["지원하지 않는 업무"]])
@@ -63,7 +114,7 @@ def test_initialize_chat_rejects_empty_or_unsupported_work_types(work_types):
 
 
 def test_get_ai_reply_returns_only_missing_mock_questions(use_mock_llm):
-    """정상: fiiled_slots과 skipped_slots에 있는 질문, missing_slots에 없는 질문은 questions에 포함되지 않는다."""
+    """정상: filled_slots과 skipped_slots에 있는 질문, missing_slots에 없는 질문은 questions에 포함되지 않는다."""
     state = {
         "filled_slots": {"C-01": {"value": "5명"}},
         "missing_slots": ["C-02", "C-04", "P1-S01"],
@@ -74,6 +125,7 @@ def test_get_ai_reply_returns_only_missing_mock_questions(use_mock_llm):
 
     assert [question["slot_id"] for question in questions] == ["C-02", "C-04"]
     assert questions[0]["options"] == ["Slack", "Notion", "Jira", "Google Workspace"]
+    assert questions[1].get("multi_select") is True
     assert state["missing_slots"] == ["C-02", "C-04", "P1-S01"]
 
 
@@ -105,13 +157,13 @@ def test_get_ai_reply_rejects_invalid_message_state(messages):
 def test_generate_chat_question_page_caps_questions_and_does_not_mutate_state(
     first_page,
 ):
-    """정상: 생성 결과는 페이지당 최대 문항 수를 지키며 입력 상태는 변경하지 않는다."""
+    """정상: 생성 결과는 페이지당 최대 문항 수(4문항)를 지키며 입력 상태는 변경하지 않는다."""
     page = first_page
 
     assert page["finished"] is False
     assert len(page["questions"]) == backend.MAX_QUESTIONS_PER_PAGE
     assert [item["slot_id"] for item in page["questions"]] == [
-        "C-01", "C-02", "C-03", "C-04", "C-05"
+        "C-01", "C-03", "C-04", "C-05"
     ]
     assert page["state"]["current_questions"] == page["questions"]
     assert page["state_before"]["current_questions"] == []
@@ -149,8 +201,51 @@ def test_generate_chat_question_page_finishes_when_mock_has_no_relevant_question
     assert page["state"]["end_reason"] == "no_questions"
 
 
-def test_submit_chat_page_records_answers_skips_and_generates_next_page(first_page):
-    """정상: 제출한 답변/스킵을 기록하고 다음 Mock 질문 페이지를 만든다."""
+def test_submit_chat_page_records_answers_skips_and_generates_next_page(
+    first_page, monkeypatch
+):
+    """정상: 제출한 답변/스킵을 기록하고 다음 질문 페이지(P1 핵심 문항)를 만든다."""
+    import json
+
+    page2_response = json.dumps(
+        {
+            "round_number": 2,
+            "questions": [
+                {
+                    "question": "어떤 종류의 서비스를 개발하시나요?",
+                    "slot_id": "P1-S01",
+                    "category": "서비스 유형",
+                    "priority": "required",
+                    "options": ["웹", "모바일 앱", "백엔드 API"],
+                },
+                {
+                    "question": "주로 쓰는 기술 스택은 무엇인가요?",
+                    "slot_id": "P1-S02",
+                    "category": "기술 스택",
+                    "priority": "required",
+                    "options": ["React", "Python", "Spring"],
+                },
+                {
+                    "question": "현재 개발 단계는 어디인가요?",
+                    "slot_id": "P1-S03",
+                    "category": "개발 단계",
+                    "priority": "required",
+                    "options": ["MVP", "출시 후 운영", "고도화"],
+                },
+                {
+                    "question": "형상관리는 어떻게 진행하시나요?",
+                    "slot_id": "P1-S04",
+                    "category": "형상관리·협업 방식",
+                    "priority": "required",
+                    "options": ["GitHub", "GitLab", "Bitbucket"],
+                },
+            ],
+            "can_finish_now": False,
+        },
+        ensure_ascii=False,
+    )
+    monkeypatch.setattr(llm, "call_llm_request", lambda *_a, **_kw: page2_response)
+
     state_before = deepcopy(first_page["state"])
     questions = first_page["questions"]
     answers = {
@@ -168,12 +263,14 @@ def test_submit_chat_page_records_answers_skips_and_generates_next_page(first_pa
     assert next_state["round_number"] == 2
     assert next_state["filled_slots"]["C-01"]["value"] == "답변-C-01"
     assert next_state["skipped_slots"] == ["C-05"]
-    assert next_state["missing_slots"][:3] == ["C-06", "C-07", "C-08"]
-    assert [item["slot_id"] for item in next_page["questions"]] == [
-        "C-06", "C-07", "C-08"
+    assert next_state["missing_slots"][:4] == [
+        "P1-S01", "P1-S02", "P1-S03", "P1-S04"
     ]
-    assert len(next_state["answer_history"]) == 4
-    assert len(next_state["question_history"]) == 5
+    assert [item["slot_id"] for item in next_page["questions"]] == [
+        "P1-S01", "P1-S02", "P1-S03", "P1-S04"
+    ]
+    assert len(next_state["answer_history"]) == 3
+    assert len(next_state["question_history"]) == 4
     assert first_page["state"] == state_before
 
 
