@@ -301,3 +301,12 @@ def test_report_output_example_is_valid_json_with_bullet_summary():
     assert 3 <= len(lines) <= 4
     assert all(line.startswith("- ") for line in lines)
     assert data["candidate_sets"][0]["title"] != "균형형"
+
+
+def test_report_prompt_cites_portfolio_changes_and_strategies():
+    prompt = _report_prompt()
+    assert "removed와 seat_trims를 읽고" in prompt
+    for key in ("seat_cleanup", "dedup_consolidation", "min_cost"):
+        assert f"- {key}:" in prompt
+    assert "개념 설명은 matching_reasons 첫 항목에 쓴다" in prompt
+    assert "strategy_key 값(seat_cleanup 등)도 문장에 그대로 쓰지 않는다" in prompt

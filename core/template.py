@@ -87,8 +87,16 @@ _REPORT_INSTRUCTIONS = """\
 - candidate_tools와 pricing_simulation에 있는 툴만 사용한다.
 - monthly_cost_krw, monthly_saving_krw는 Python 계산값을 그대로 복사한다.
   새로 계산·반올림·합산하지 않는다.
-- Python이 정한 포트폴리오 변경안(제거할 도구, 감축할 좌석 수)을 바꾸거나
-  항목을 추가·삭제하지 않는다.
+- Python이 정한 포트폴리오 변경안(candidate_tools의 removed: 해지 도구,
+  seat_trims: 좌석 감축)을 바꾸거나 항목을 추가·삭제하지 않는다.
+- matching_reasons, recommendations, approval_summary에는 해당 후보 세트의
+  removed와 seat_trims를 읽고 구체적인 도구명과 좌석 수치를 인용한다.
+  (예: "Notion 좌석 10→6석 감축으로 월 32,000원 절감", "Trello 해지")
+- 각 후보 세트는 strategy_key에 따라 개념과 다른 안과의 차이를 설명한다.
+  - seat_cleanup: 도구는 모두 유지하고 쓰지 않는 좌석만 줄인다.
+  - dedup_consolidation: 기능이 겹치는 도구를 하나로 통합해 해지한다.
+  - min_cost: 중복 통합과 좌석 감축을 함께 적용해 비용을 최소화한다.
+- 개념 설명은 matching_reasons 첫 항목에 쓴다.
 - must_keep 도구는 해지·교체 대상으로 제안하지 않는다.
 - contract_warnings가 있는 툴은 해당 주의 문구를 포함한다.
 - 각 후보 세트에 장점, matching_reasons, tradeoffs, recommendations를 포함한다.
@@ -98,7 +106,7 @@ _REPORT_INSTRUCTIONS = """\
 - summary, title, matching_reasons, tradeoffs, recommendations, approval_summary 등
   사용자에게 보이는 문장에는 C-01, P1-S01, P1~P5 같은 내부 코드를 쓰지 않는다.
   슬롯은 slot_schema의 이름(예: 팀 규모, 예산 범위)으로, 프로세스는 이름(예: 개발,
-  디자인)으로 표현한다.
+  디자인)으로 표현한다. strategy_key 값(seat_cleanup 등)도 문장에 그대로 쓰지 않는다.
 
 출력 형식:
 {
