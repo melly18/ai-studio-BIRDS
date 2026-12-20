@@ -79,12 +79,21 @@ _CONTEXT_INSTRUCTIONS = """\
 
 _REPORT_INSTRUCTIONS = """\
 작업 목적: 현재까지의 정리된 상태와 분석 결과를 사용해 최종 추천 리포트를 구성한다.
+- summary는 3~4줄 개조식 불릿으로 작성한다. 각 줄은 "- "로 시작하고 줄바꿈(\\n)으로
+  구분한다. 한 줄에 핵심 하나만 담고, 서술형 문단으로 쓰지 않는다.
+- summary 불릿 중 한 줄은 리포트에 쓰인 핵심 용어를 정의한다.
+  (예: "- 좌석: 도구별 유료 계정 1개")
 - 후보 세트는 최대 3개까지 생성한다.
 - candidate_tools와 pricing_simulation에 있는 툴만 사용한다.
-- 비용과 절감액은 Python 계산값을 그대로 사용하며, 새로 계산하거나 변경하지 않는다.
+- monthly_cost_krw, monthly_saving_krw는 Python 계산값을 그대로 복사한다.
+  새로 계산·반올림·합산하지 않는다.
+- Python이 정한 포트폴리오 변경안(제거할 도구, 감축할 좌석 수)을 바꾸거나
+  항목을 추가·삭제하지 않는다.
 - must_keep 도구는 해지·교체 대상으로 제안하지 않는다.
 - contract_warnings가 있는 툴은 해당 주의 문구를 포함한다.
 - 각 후보 세트에 장점, matching_reasons, tradeoffs, recommendations를 포함한다.
+- title은 기업 상황(팀 규모, 주 업무, 절감 방향)을 반영한 맞춤형 제목으로 쓴다.
+  "균형형"처럼 어느 회사에나 붙는 일반 이름만 쓰지 않는다.
 - 근거가 없는 수치와 기능을 만들어내지 않는다.
 - summary, title, matching_reasons, tradeoffs, recommendations, approval_summary 등
   사용자에게 보이는 문장에는 C-01, P1-S01, P1~P5 같은 내부 코드를 쓰지 않는다.
@@ -93,11 +102,11 @@ _REPORT_INSTRUCTIONS = """\
 
 출력 형식:
 {
-  "summary": "최종 진단 요약",
+  "summary": "- 핵심 진단 1줄\\n- 핵심 진단 2줄\\n- 좌석: 도구별 유료 계정 1개",
   "candidate_sets": [
     {
       "set_id": 1,
-      "title": "균형형",
+      "title": "디자인팀 중복 툴 정리안",
       "fit_percent": 94,
       "monthly_cost_krw": 0,
       "monthly_saving_krw": 0,

@@ -266,3 +266,38 @@ def test_call_llm_request_sends_system_and_user(monkeypatch):
     assert captured["messages"][0]["role"] == "user"
     assert "CURRENT_STATE (정리된 상태 JSON)" in user_content
     assert "출력 형식:" not in user_content
+
+
+# ---------------------------------------------------------------------------
+# 리포트 프롬프트 개편 (T-02, T-03, 교수님 피드백)
+# ---------------------------------------------------------------------------
+
+from core.template import _REPORT_INSTRUCTIONS
+
+
+def _report_prompt():
+    state = {"process_codes": ["P3"], "filled_slots": {}, "missing_slots": []}
+    return build_prompt_template("report", state, {"summary": "data"})
+
+
+def test_report_prompt_requires_bullet_summary():
+    prompt = _report_prompt()
+    assert "summary는 3~4줄 개조식 불릿으로 작성한다" in prompt
+    assert "핵심 용어를 정의한다" in prompt
+
+
+def test_report_prompt_forbids_changing_python_values():
+    prompt = _report_prompt()
+    assert "Python 계산값을 그대로 복사한다" in prompt
+    assert "포트폴리오 변경안" in prompt
+    assert "항목을 추가·삭제하지 않는다" in prompt
+    assert "맞춤형 제목" in prompt
+
+
+def test_report_output_example_is_valid_json_with_bullet_summary():
+    example = _REPORT_INSTRUCTIONS.split("출력 형식:", 1)[1]
+    data = json.loads(example)
+    lines = data["summary"].split("\n")
+    assert 3 <= len(lines) <= 4
+    assert all(line.startswith("- ") for line in lines)
+    assert data["candidate_sets"][0]["title"] != "균형형"
