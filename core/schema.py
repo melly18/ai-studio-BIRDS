@@ -50,6 +50,18 @@ class CompanyContext(TypedDict):
     must_keep: list[str]
 
 
+class CandidateSet(TypedDict):
+    set_id: int
+    title: str
+    fit_percent: int
+    monthly_cost_krw: int
+    monthly_saving_krw: int
+    matching_reasons: list[str]
+    tradeoffs: list[str]
+    recommendations: list[str]
+    approval_summary: str
+
+
 class FinalReport(TypedDict):
     summary: str
-    candidate_sets: list[dict[str, Any]]
+    candidate_sets: list[CandidateSet]
