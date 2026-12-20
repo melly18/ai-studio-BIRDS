@@ -54,6 +54,9 @@ for _key, _default in {
     "survey_work_type": [],
     "survey_work_type_draft": [],
     "survey_work_type_selection": [],
+    "survey_must_keep": [],
+    "survey_must_keep_draft": [],
+    "survey_must_keep_selection": [],
     "survey_pages": [],
     "survey_page_index": 0,
     "survey_history_open": False,
@@ -147,7 +150,42 @@ def _save_survey_page_draft() -> None:
             if isinstance(raw_options, list)
             else []
         )
-        if options:
+        is_multi_select = bool(question.get("multi_select")) or (
+            slot_id in backend.get_multi_select_slots()
+        )
+        if options and is_multi_select:
+            choice_key = _survey_choice_key(page_index, slot_id)
+            raw_selected = st.session_state.get(
+                choice_key,
+                saved_choices.get(slot_id, []),
+            )
+            selected_list = (
+                [str(item) for item in raw_selected]
+                if isinstance(raw_selected, (list, tuple))
+                else ([str(raw_selected)] if raw_selected else [])
+            )
+            if selected_list:
+                draft_choices[slot_id] = selected_list
+                answer_parts: list[str] = []
+                other_missing = False
+                for selected_item in selected_list:
+                    if selected_item == "기타":
+                        other_key = _survey_other_key(page_index, slot_id)
+                        other_answer = st.session_state.get(
+                            other_key,
+                            saved_other_answers.get(slot_id, ""),
+                        )
+                        cleaned_other = str(other_answer).strip()
+                        if cleaned_other:
+                            draft_other_answers[slot_id] = str(other_answer)
+                            answer_parts.append(f"기타({cleaned_other})")
+                        else:
+                            other_missing = True
+                    else:
+                        answer_parts.append(selected_item)
+                if answer_parts and not other_missing:
+                    draft_answers[slot_id] = ", ".join(answer_parts)
+        elif options:
             choice_key = _survey_choice_key(page_index, slot_id)
             choice = st.session_state.get(
                 choice_key,
@@ -195,6 +233,18 @@ def _survey_page_answer_text(page: dict, slot_id: str) -> str:
         slot_id,
         page.get("draft_choices", {}).get(slot_id),
     )
+    if isinstance(choice, list):
+        other_answer = page.get("other_answers", {}).get(
+            slot_id,
+            page.get("draft_other_answers", {}).get(slot_id, ""),
+        )
+        parts = [
+            (f"기타: {other_answer}" if other_answer else "기타 (내용 미입력)")
+            if item == "기타"
+            else str(item)
+            for item in choice
+        ]
+        return ", ".join(parts) if parts else "답변 없음"
     if choice == "기타":
         other_answer = page.get("other_answers", {}).get(
             slot_id,
@@ -266,8 +316,11 @@ def _clear_survey_drafts() -> None:
 def _close_survey_dialog() -> None:
     if st.session_state.chat_state is None:
         selected = st.session_state.get("survey_work_type_selection")
-        if selected:
+        if selected is not None:
             st.session_state.survey_work_type_draft = list(selected)
+        selected_must_keep = st.session_state.get("survey_must_keep_selection")
+        if selected_must_keep is not None:
+            st.session_state.survey_must_keep_draft = list(selected_must_keep)
     else:
         _save_survey_page_draft()
     st.session_state.survey_open = False
@@ -277,6 +330,12 @@ def _close_survey_dialog() -> None:
 def _remember_work_type_selection() -> None:
     st.session_state.survey_work_type_draft = (
         list(st.session_state.survey_work_type_selection)
+    )
+
+
+def _remember_must_keep_selection() -> None:
+    st.session_state.survey_must_keep_draft = (
+        list(st.session_state.survey_must_keep_selection)
     )
 
 
@@ -303,6 +362,9 @@ def _restart_chat_from_beginning() -> None:
     st.session_state.survey_work_type = []
     st.session_state.survey_work_type_draft = []
     st.session_state.survey_work_type_selection = []
+    st.session_state.survey_must_keep = []
+    st.session_state.survey_must_keep_draft = []
+    st.session_state.survey_must_keep_selection = []
     st.session_state.survey_pages = []
     st.session_state.survey_page_index = 0
     st.session_state.survey_history_open = False
@@ -324,10 +386,12 @@ def _execute_llm_operation(operation: dict, initial_audit_data=None) -> bool:
             st.session_state.uploaded_file_id = operation["file_id"]
             st.session_state.detected_encoding = encoding
         elif kind == "start_chat":
+            must_keep = list(operation.get("must_keep", []))
             chat = backend.initialize_chat(
                 st.session_state.audit_result,
                 str(uploaded.file_id),
                 operation["work_types"],
+                must_keep=must_keep,
             )
             page = backend.generate_chat_question_page(
                 chat["state"],
@@ -339,6 +403,7 @@ def _execute_llm_operation(operation: dict, initial_audit_data=None) -> bool:
             st.session_state.chat_finished = page["finished"]
             st.session_state.final_report = None
             st.session_state.survey_work_type = list(operation["work_types"])
+            st.session_state.survey_must_keep = must_keep
             st.session_state.survey_pages = [{
                 "round_number": page["state"]["round_number"],
                 "state_before": page["state_before"],
@@ -508,6 +573,9 @@ def reset_upload_state() -> None:
     st.session_state.survey_work_type = []
     st.session_state.survey_work_type_draft = []
     st.session_state.survey_work_type_selection = []
+    st.session_state.survey_must_keep = []
+    st.session_state.survey_must_keep_draft = []
+    st.session_state.survey_must_keep_selection = []
     st.session_state.survey_pages = []
     st.session_state.survey_page_index = 0
     st.session_state.survey_history_open = False
@@ -900,15 +968,18 @@ with llm_tab:
         st.stop()
     elif st.session_state.chat_state is None:
         st.subheader("AI 어시스턴트와 함께하는 상세 진단")
-        st.write("주 업무를 선택한 뒤 AI 질문에 답변하거나 스킵하면서 상세 진단을 진행합니다.")
+        st.write("주 업무와 필수 유지 도구를 선택한 뒤 핵심 질문(최대 12문항·3페이지)에 답하면 맞춤형 비용 절감 리포트를 생성합니다.")
         st.caption("상세 진단은 필터링과 관계없이 전체 결제 내역을 기반으로 진행됩니다.")
         if backend.llm.USE_MOCK:
             st.info("이 챗봇은 실제 LLM이 아닌 모의(MOCK) LLM을 사용하여 동작합니다.")
         else:
-            st.info("✅ 실제 Claude AI와 연동됩니다.")
+            st.info("🔒 Claude AI 실시간 진단 모드 · 개인정보 자동 마스킹 후 요약 데이터만 전송됩니다.")
         if st.button("진단 시작하기", type="primary"):
             st.session_state.survey_work_type_selection = (
                 list(st.session_state.survey_work_type_draft)
+            )
+            st.session_state.survey_must_keep_selection = (
+                list(st.session_state.survey_must_keep_draft)
             )
             st.session_state.survey_open = True
             st.rerun()
@@ -936,35 +1007,132 @@ with llm_tab:
             candidate_sets = final_report["candidate_sets"]
             if not candidate_sets:
                 st.info("현재 조건에 맞는 추천 후보가 없습니다.")
-            for candidate in candidate_sets:
-                with st.container(border=True):
-                    st.markdown(f"### {_escape_tilde(candidate.get('title', '추천 후보'))}")
-                    metric_columns = st.columns(3)
-                    metrics = (
-                        ("적합도", "fit_percent", "%"),
-                        ("월 예상 비용", "monthly_cost_krw", "원"),
-                        ("월 예상 절감액", "monthly_saving_krw", "원"),
-                    )
-                    for column, (label, key, suffix) in zip(metric_columns, metrics):
-                        value = candidate.get(key)
-                        if isinstance(value, (int, float)):
-                            value_text = f"{value:,}"
-                        else:
-                            value_text = str(value) if value is not None else "정보 없음"
-                        column.metric(label, f"{value_text}{suffix}")
+            else:
+                def _candidate_fit_score(item: dict) -> float:
+                    val = item.get("fit_percent")
+                    return float(val) if isinstance(val, (int, float)) else -1.0
 
-                    for key, label in (
-                        ("matching_reasons", "적합 이유"),
-                        ("tradeoffs", "고려 사항"),
-                        ("recommendations", "권장 사항"),
-                    ):
-                        items = candidate.get(key, [])
-                        if items:
-                            with st.expander(f"**{label}**"):
-                                for item in items:
-                                    st.markdown(f"- {_escape_tilde(item)}")
-                    if candidate.get("approval_summary"):
-                        st.info(_escape_tilde(candidate["approval_summary"]))
+                top_index = max(
+                    range(len(candidate_sets)),
+                    key=lambda idx: _candidate_fit_score(candidate_sets[idx]),
+                )
+                strategy_descriptions = {
+                    "seat_cleanup": "현재 사용 중인 도구를 100% 유지하면서 미사용 유휴 좌석(유료 구독 계정)만 정리하는 안전한 절감안입니다.",
+                    "dedup_consolidation": "활성 사용자가 많은 주력 도구는 유지하고 저활용 중복 도구 정리와 유휴 좌석(유료 계정) 감축을 함께 적용합니다.",
+                    "min_cost": "전사 핵심·필수 유지 도구를 보호하면서 기능 손실 없이 월 구독 비용을 최대한 낮추는 적극적 절감안입니다.",
+                }
+                for idx, candidate in enumerate(candidate_sets):
+                    is_top = idx == top_index
+                    with st.container(border=True):
+                        title_text = _escape_tilde(candidate.get("title", "추천 후보"))
+                        if is_top:
+                            st.markdown(f"### 🏆 {title_text}  `최적 추천`")
+                        else:
+                            st.markdown(f"### {title_text}")
+
+                        strategy_key = str(candidate.get("strategy_key") or "")
+                        concept_note = strategy_descriptions.get(strategy_key)
+                        if not concept_note:
+                            raw_title = str(candidate.get("title", ""))
+                            if "좌석" in raw_title:
+                                concept_note = strategy_descriptions["seat_cleanup"]
+                            elif "중복" in raw_title or "통합" in raw_title or "안정" in raw_title:
+                                concept_note = strategy_descriptions["dedup_consolidation"]
+                            elif "최소" in raw_title or "실속" in raw_title or "절감" in raw_title:
+                                concept_note = strategy_descriptions["min_cost"]
+                        if concept_note:
+                            st.caption(concept_note)
+
+                        metric_columns = st.columns(3)
+                        fit_val = candidate.get("fit_percent")
+                        cost_val = candidate.get("monthly_cost_krw")
+                        saving_val = candidate.get("monthly_saving_krw")
+                        current_cost_val = candidate.get("current_monthly_cost_krw")
+
+                        metric_columns[0].metric(
+                            "적합도",
+                            f"{fit_val:,}%" if isinstance(fit_val, (int, float)) else "정보 없음",
+                        )
+                        metric_columns[1].metric(
+                            "월 예상 비용",
+                            f"{int(round(cost_val)):,}원" if isinstance(cost_val, (int, float)) else "정보 없음",
+                        )
+                        saving_delta = None
+                        if isinstance(saving_val, (int, float)) and saving_val > 0:
+                            annual_saving = int(round(saving_val * 12))
+                            if isinstance(current_cost_val, (int, float)) and current_cost_val > 0:
+                                save_rate = saving_val / current_cost_val * 100
+                                saving_delta = f"연 {annual_saving:,}원 절감 (-{save_rate:.1f}%)"
+                            else:
+                                saving_delta = f"연 {annual_saving:,}원 절감"
+                        metric_columns[2].metric(
+                            "월 예상 절감액",
+                            f"{int(round(saving_val)):,}원" if isinstance(saving_val, (int, float)) else "정보 없음",
+                            delta=saving_delta,
+                        )
+
+                        removed_tools = candidate.get("removed") or []
+                        seat_trims = candidate.get("seat_trims") or []
+                        kept_tools = candidate.get("tools") or []
+                        portfolio_rows = []
+                        for tool_name in removed_tools:
+                            portfolio_rows.append({
+                                "구분": "🗑️ 해지·통합",
+                                "서비스명": str(tool_name),
+                                "조치 내용": "중복 기능 정리 (주력 도구로 통합)",
+                                "월 절감 효과": "전액 절감",
+                            })
+                        for trim in seat_trims:
+                            if not isinstance(trim, dict):
+                                continue
+                            svc_name = str(trim.get("service") or trim.get("service_name") or "")
+                            from_s = trim.get("from_seats")
+                            to_s = trim.get("to_seats")
+                            trim_save = trim.get("monthly_saving_krw")
+                            action_desc = (
+                                f"유휴 좌석 감축 ({from_s}석 → {to_s}석)"
+                                if from_s is not None and to_s is not None
+                                else "유휴 좌석 감축"
+                            )
+                            save_desc = (
+                                f"-{int(round(trim_save)):,}원/월"
+                                if isinstance(trim_save, (int, float))
+                                else "-"
+                            )
+                            portfolio_rows.append({
+                                "구분": "✂️ 좌석 감축",
+                                "서비스명": svc_name,
+                                "조치 내용": action_desc,
+                                "월 절감 효과": save_desc,
+                            })
+
+                        if portfolio_rows:
+                            st.markdown("**📋 포트폴리오 재구성 요약 (Before → After)**")
+                            st.dataframe(
+                                portfolio_rows,
+                                hide_index=True,
+                                width="stretch",
+                            )
+                        if kept_tools:
+                            st.caption(
+                                f"✅ 유지 도구 ({len(kept_tools)}개): {', '.join(str(t) for t in kept_tools)}"
+                            )
+
+                        for key, label in (
+                            ("matching_reasons", "적합 이유"),
+                            ("tradeoffs", "고려 사항"),
+                            ("recommendations", "권장 사항"),
+                        ):
+                            items = candidate.get(key, [])
+                            if items:
+                                with st.expander(
+                                    f"**{label}**",
+                                    expanded=(is_top and key == "recommendations"),
+                                ):
+                                    for item in items:
+                                        st.markdown(f"- {_escape_tilde(item)}")
+                        if candidate.get("approval_summary"):
+                            st.info(_escape_tilde(candidate["approval_summary"]))
 
         if st.button("이전 답변 보러 가기"):
             st.session_state.survey_history_open = True
@@ -1153,7 +1321,7 @@ def show_survey_dialog() -> None:
 
     if st.session_state.chat_state is None:
         st.info("선택한 주요 업무에 따라 AI 어시스턴트가 분석을 위한 질문을 제시합니다.\n\n질문에 답변하거나 스킵하면서 상세 진단을 진행할 수 있습니다.")
-        st.markdown("### 해당하는 주요 업무 내용을 하나 이상 선택해 주세요.")
+        st.markdown("### 1. 해당하는 주요 업무를 하나 이상 선택해 주세요.")
         st.pills(
             "주 업무 내용을 선택해 주세요.",
             ["개발", "디자인", "문서/PM", "세일즈", "경영지원"],
@@ -1162,17 +1330,40 @@ def show_survey_dialog() -> None:
             on_change=_remember_work_type_selection,
             label_visibility="collapsed",
         )
+        service_options = backend.get_survey_service_options(
+            st.session_state.audit_result
+        )
+        if service_options:
+            st.markdown("### 2. 반드시 유지해야 할 도구가 있나요? *(선택)*")
+            st.caption("선택한 도구는 비용 최적화 추천안에서 해지·교체 대상에서 제외됩니다.")
+            valid_draft = [
+                svc
+                for svc in st.session_state.get("survey_must_keep_selection", [])
+                if svc in service_options
+            ]
+            if valid_draft != st.session_state.get("survey_must_keep_selection", []):
+                st.session_state.survey_must_keep_selection = valid_draft
+            st.pills(
+                "필수 유지 도구",
+                service_options,
+                selection_mode="multi",
+                key="survey_must_keep_selection",
+                on_change=_remember_must_keep_selection,
+                label_visibility="collapsed",
+            )
         next_col, close_col = st.columns([2, 1])
         with next_col:
             if st.button("다음 단계", type="primary", width="stretch"):
                 work_types = list(st.session_state.survey_work_type_selection)
+                must_keep = list(st.session_state.get("survey_must_keep_selection", []))
                 if not work_types:
                     st.error("주 업무를 하나 이상 선택해 주세요.")
                 else:
                     _start_llm_operation(
                         "start_chat",
-                        "첫 질문 묶음을 생성하는 중입니다...",
+                        "핵심 질문 묶음을 생성하는 중입니다...",
                         work_types=work_types,
+                        must_keep=must_keep,
                     )
         with close_col:
             if st.button("취소", width="stretch"):
@@ -1192,10 +1383,41 @@ def show_survey_dialog() -> None:
     page = pages[page_index]
     questions = page["questions"]
     is_previous_page = page_index < len(pages) - 1
-    st.caption(
-        f"{' / '.join(st.session_state.survey_work_type)} 업무 · "
-        f"질문 페이지 {page.get('round_number', page_index + 1)}"
+    chat_state = st.session_state.chat_state or {}
+    total_target = int(
+        chat_state.get("total_target_slots")
+        or (
+            len(chat_state.get("missing_slots", []))
+            + len(chat_state.get("answer_history", []))
+            + len(chat_state.get("skipped_slots", []))
+        )
+        or len(questions)
     )
+    resolved_count = min(
+        total_target,
+        len(chat_state.get("answer_history", []))
+        + len(chat_state.get("skipped_slots", [])),
+    )
+    est_total_pages = max(
+        page.get("round_number", page_index + 1),
+        (total_target + backend.MAX_QUESTIONS_PER_PAGE - 1)
+        // backend.MAX_QUESTIONS_PER_PAGE,
+    )
+    work_label = " / ".join(st.session_state.survey_work_type)
+    keep_label = (
+        f" · 필수 유지 {len(st.session_state.survey_must_keep)}개"
+        if st.session_state.survey_must_keep
+        else ""
+    )
+    st.caption(
+        f"{work_label} 업무{keep_label} · "
+        f"페이지 {page.get('round_number', page_index + 1)}/{est_total_pages}"
+    )
+    if total_target > 0:
+        st.progress(
+            resolved_count / total_target,
+            text=f"진행률 {resolved_count}/{total_target}문항 완료",
+        )
     st.divider()
 
     if is_previous_page:
@@ -1221,7 +1443,48 @@ def show_survey_dialog() -> None:
                 if isinstance(raw_options, list)
                 else []
             )
-            if options:
+            is_multi_select = bool(question.get("multi_select")) or (
+                str(slot_id) in backend.get_multi_select_slots()
+            )
+            if options and is_multi_select:
+                st.caption("복수 선택 가능")
+                choices = list(options)
+                if "기타" not in choices:
+                    choices.append("기타")
+                choice_key = _survey_choice_key(page_index, slot_id)
+                saved_choice = page.get("draft_choices", {}).get(slot_id, [])
+                if choice_key not in st.session_state:
+                    initial_choices = (
+                        [c for c in saved_choice if c in choices]
+                        if isinstance(saved_choice, list)
+                        else ([saved_choice] if saved_choice in choices else [])
+                    )
+                    st.session_state[choice_key] = initial_choices
+                selected_choices = st.pills(
+                    "선택지",
+                    choices,
+                    selection_mode="multi",
+                    key=choice_key,
+                    disabled=skipped,
+                    label_visibility="collapsed",
+                    format_func=_escape_tilde,
+                )
+                if selected_choices and "기타" in selected_choices:
+                    other_key = _survey_other_key(page_index, slot_id)
+                    saved_other = page.get("draft_other_answers", {}).get(
+                        slot_id,
+                        "",
+                    )
+                    if other_key not in st.session_state and saved_other:
+                        st.session_state[other_key] = saved_other
+                    st.text_input(
+                        "기타 내용",
+                        key=other_key,
+                        placeholder="직접 입력해 주세요.",
+                        disabled=skipped,
+                        label_visibility="collapsed",
+                    )
+            elif options:
                 choices = list(options)
                 if "기타" not in choices:
                     choices.append("기타")
@@ -1291,9 +1554,9 @@ def show_survey_dialog() -> None:
             )
     with reset_col:
         with st.popover(
-            "이 페이지부터 다시 시작"
+            "여기부터 다시"
             if is_previous_page
-            else "현재 페이지 초기화",
+            else "페이지 초기화",
             width=480,
         ):
             if is_previous_page:
@@ -1325,7 +1588,13 @@ def show_survey_dialog() -> None:
             if st.button("다음 페이지 ➔", type="primary", width="stretch"):
                 st.session_state.survey_page_index += 1
                 st.rerun()
-        elif st.button("다음 질문 받기 ➔", type="primary", width="stretch"):
+        elif st.button(
+            "제출 및 완료 ➔"
+            if len(chat_state.get("missing_slots", [])) <= len(questions)
+            else "다음 질문 ➔",
+            type="primary",
+            width="stretch",
+        ):
             _save_survey_page_draft()
             draft = st.session_state.survey_pages[page_index]
             skipped_slots = list(draft["draft_skipped_slots"])
@@ -1354,7 +1623,7 @@ def show_survey_dialog() -> None:
                     other_answers=draft["draft_other_answers"],
                 )
     with data_col:
-        if st.button("데이터 다시 보기", width="stretch"):
+        if st.button("대시보드 보기", width="stretch"):
             _save_survey_page_draft()
             st.session_state.survey_open = False
             st.rerun()
