@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import inspect
+import math
 from pathlib import Path
 from typing import Any, IO
 from xmlrpc import client
@@ -320,6 +321,91 @@ def get_chart_data(filtered_df: pd.DataFrame) -> pd.DataFrame:
     )
     return chart_df
 
+
+def _format_compact_chart_amount(value: float) -> str:
+    for divisor, unit in ((1e12, "조"), (1e8, "억"), (1e4, "만")):
+        if abs(value) >= divisor:
+            formatted_value = f"{value / divisor:,.1f}".rstrip("0").rstrip(".")
+            return f"≈{formatted_value}{unit}원"
+    return f"≈{value:,.0f}원"
+
+
+def prepare_chart_display_data(
+    chart_data: pd.DataFrame,
+    metric_columns: list[str],
+    show_all: bool = True,
+) -> tuple[
+    pd.DataFrame,
+    float | None,
+    list[str],
+    list[str],
+    list[tuple[str, str, str]],
+]:
+    """차트 표시용으로 금액을 펼치고 극단값의 표시 상한과 대상을 반환."""
+    display_data = chart_data if show_all else chart_data.head(10)
+    values = display_data[metric_columns].stack().dropna()
+    values = values[values.map(math.isfinite)]
+    axis_limit = None
+    if len(values) >= 4:
+        lower_quartile = values.quantile(0.25, interpolation="lower")
+        upper_quartile = values.quantile(0.75, interpolation="lower")
+        upper_fence = upper_quartile + 1.5 * (upper_quartile - lower_quartile)
+        extreme_threshold = upper_fence * 10
+        if upper_fence > 0 and values.max() > extreme_threshold:
+            normal_values = values[values <= extreme_threshold]
+            axis_limit = (
+                float(normal_values.max())
+                if not normal_values.empty
+                else float(upper_fence)
+            )
+
+    chart_data_long = display_data.melt(
+        id_vars="서비스명",
+        value_vars=metric_columns,
+        var_name="비용 항목",
+        value_name="금액",
+    )
+    chart_data_long["표시 금액"] = chart_data_long["금액"]
+    chart_data_long["초과 표시 끝"] = chart_data_long["표시 금액"]
+    chart_data_long["표시 상태"] = "정상"
+    chart_data_long["축 범위 초과"] = False
+    outlier_services = []
+    outlier_labels = []
+
+    if axis_limit is not None:
+        overflow_mask = chart_data_long["금액"] > axis_limit
+        chart_data_long["표시 금액"] = chart_data_long["금액"].clip(
+            upper=axis_limit
+        )
+        chart_data_long.loc[overflow_mask, "초과 표시 끝"] = axis_limit * 1.04
+        chart_data_long["표시 상태"] = chart_data_long["표시 상태"].where(
+            ~overflow_mask, "⚠️ 이상치 의심"
+        )
+        chart_data_long["축 범위 초과"] = overflow_mask
+        outlier_labels = [
+            (
+                service_name,
+                metric_name,
+                _format_compact_chart_amount(amount),
+            )
+            for service_name, metric_name, amount in chart_data_long.loc[
+                overflow_mask, ["서비스명", "비용 항목", "금액"]
+            ].itertuples(index=False, name=None)
+        ]
+        outlier_services = display_data.loc[
+            display_data[metric_columns].gt(axis_limit).any(axis=1),
+            "서비스명",
+        ].tolist()
+
+    return (
+        chart_data_long,
+        axis_limit,
+        outlier_services,
+        display_data["서비스명"].tolist(),
+        outlier_labels,
+    )
+
+
 def get_duplicate_table(
         filtered_df: pd.DataFrame,
         catalog_path: str = DEFAULT_CATALOG_PATH
@@ -359,6 +445,28 @@ def rename_columns_for_display(df: pd.DataFrame) -> pd.DataFrame:
         "monthly_cost_krw": "월간 구독 비용(원)"
     }
     return df.rename(columns=rename_map)
+
+def _cleanup_text(text: str) -> str:
+    """코드 제거·치환 후 남은 빈 괄호와 잔여 기호·공백을 정리합니다."""
+    text = re.sub(r"([(\[])[ \t]*[,:\-][ \t]*", r"\1", text)  # "(, 항목)" -> "(항목)"
+    text = re.sub(r"[ \t]*[,:\-][ \t]*([)\]])", r"\1", text)  # "(항목, )" -> "(항목)"
+    text = re.sub(r"([(\[])[ \t]+", r"\1", text)              # "( 항목)" -> "(항목)"
+    text = re.sub(r"[ \t]+([)\]])", r"\1", text)              # "(항목 )" -> "(항목)"
+    text = re.sub(r"\(\s*\)|\[\s*\]", "", text)               # 빈 괄호 "()", "[]" 제거
+    text = re.sub(r"[ \t]+([.,!?])", r"\1", text)             # 문장부호 앞 공백 제거
+    text = re.sub(r"[ \t]{2,}", " ", text)                    # 연속 공백 축소 (줄바꿈 유지)
+    return text.strip()
+
+CODE_REGEX = re.compile(
+    r"(?<![A-Za-z0-9])(C-\d{2}|P\d+-S\d{2})(?![A-Za-z0-9])([ \t]*[:\-]?[ \t]*)"
+)
+
+def remove_internal_codes(text: str) -> str:
+    """LLM 출력에서 내부 코드(P1-S01 등)를 제거합니다."""
+    if not text:
+        return text
+    cleaned = CODE_REGEX.sub("", text)
+    return _cleanup_text(cleaned)
 
 
 def get_ai_reply(
