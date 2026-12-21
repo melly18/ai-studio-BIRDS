@@ -118,3 +118,19 @@ Streamlit 오류 대처 결과: screenshots/week13
 - 히스토리 검사 캡처 (5명 전원): `screenshots/week13/git_security_gyumin.png`, `git_security_hyungwuk.png`, `git_security_jiwoo.png`, `git_security_seoyeon.png`, `git_security_seyeon.png`
 - 실제 연동 · PII 미전송 교차 검증 캡처: `screenshots/week13/live_pii_check.png` (원본 CSV 행 및 `card_holder_pii` 제거 확인 — 강규민·장형욱 교차 확인)
 - 입력 검증 · 실패 방어 캡처: `screenshots/week13/deploy_fail_missing_col.png`, `deploy_fail_empty_rows.png`, `local_fail_api_error.png`, `local_fail_wifi_off.png`, `local_fail_wifi_drop_midcall.png`, `local_fail_wifi_reconnect.png`
+
+## [2026-12-21] 15주차 최종 보안 감사 체크리스트 (제출물 3)
+- **점검자**: 박지우, 강규민 (교차 확인)
+- **점검 일자**: 2026-12-21
+- **대상 커밋**: `main` 최신 (코드 프리즈 완료, `pytest 126 passed, 1 skipped`)
+
+| 번호 | 점검 항목 | 확인 | 증빙 / 확인 방법 |
+| :-: | :--- | :-: | :--- |
+| 1 | API 키 하드코딩 없음 | [x] | `Select-String -Path *.py, core\*.py -Pattern "sk-ant-"` 결과 0건 |
+| 2 | `.env` `.gitignore` 등록, 커밋 히스토리에 키 없음 | [x] | `git ls-files .env` 출력 없음, `git log --all --oneline -S "sk-ant-"` 실제 키 노출 0건 (기존 `0e08c6f`는 `ai_log` 내 검사 명령어 문자열) |
+| 3 | 배포 키는 `st.secrets`로만 주입 | [x] | `core/llm_utils.py`에서 `st.secrets` 우선 조회 후 로컬 `.env` 폴백, Streamlit Cloud Secrets 사용 |
+| 4 | 테스트·데모 데이터 PII 없음 또는 익명화 | [x] | `data/demo_startup_a.csv`·`demo_birds_45.csv` 가상 데이터 확인 + `mask_pii_data()` 마스킹 및 LLM 전송 전 `card_holder_pii` 완전 제거 |
+| 5 | 사용자 입력 형식·크기 검증 | [x] | 확장자·UTF-8/CP949 인코딩 복구·필수 열 9종·0행·행 수 상한·비정상 단가 이상치 가드 검증 (`tests/test_backend_*.py`, `tests/test_clean_billing_csv.py`) |
+| 6 | 프롬프트 인젝션 방어 반영 및 시나리오 통과 | [x] | `core/llm_utils.py` system(지시)/user(`<데이터>`) 분리, 교차 테스트 #11 인젝션 방어 성공 확인 |
+| 7 | 에러 시 Traceback·내부 경로·키 비노출 | [x] | 예외별 `st.error` 사용자 친화 안내 메시지 출력, 내부 코드(`C-01`, `P1-S01`, `strategy_key`) 후처리 제거 |
+| 8 | 외부 API 호출 `try-except` + 재시도 안내 | [x] | 연결 5초·응답 60초 타임아웃, 지수 백오프 재시도 + 파싱 실패 1회 재요청 + UI 다시 시도 버튼 (`tests/test_backend_report.py`) |

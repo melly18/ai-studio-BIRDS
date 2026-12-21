@@ -1,6 +1,6 @@
 # 🦅 BIRDS: 스타트업 업무 프로세스 기반 SaaS 정밀 감사 및 추천 AI 솔루션
 
-> **AI 오케스트레이션 스튜디오 — 14주차 최종 상세 설계 문서(v2.0) 완료 · 실제 Claude API 연동 · 팝업 객관식 설문 · Prompt Caching 배포 중**
+> **AI 오케스트레이션 스튜디오 — 15주차 최종 MVP 완성·코드 프리즈 완료 (`pytest 126 passed, 1 skipped`) · 실제 Claude API 연동 · Must 3 비용 시뮬레이션 배포 중**
 
 * **공식 배포 URL (Streamlit Community Cloud)**: [https://birds-stackfit.streamlit.app/](https://birds-stackfit.streamlit.app/)
 * **핵심 검증 가설 (Lean Startup MVP)**:
@@ -16,7 +16,7 @@
 | :---: | :--- | :--- |
 | **13주차** | [`week13/`](./week13/) | 라이브 배포 링크, 실제 Claude API 연동 과정 기록·토큰 리포트(`WEEK13_PROCESS_REPORT.md`), 보안 최종 감사 9항목(`security_checklist.md`), 배포·보안 검증 캡처 |
 | **14주차** | [`week14/`](./week14/) *(원본 동기화: [`docs/FINAL_DESIGN.md`](./docs/FINAL_DESIGN.md))* | 최종 상세 설계 문서 v2.0(`FINAL_DESIGN.md`), 종합 시퀀스 플로우차트(`flowchart_final.png`), AI 과정 기록 링크 |
-| **15주차** | [`week15/`](./week15/) *(예정)* | 최종 MVP 배포 링크, `pytest` 일괄 통과 로그, E2E 교차 테스트 결과, 최종 보안 체크리스트 |
+| **15주차** | [`week15/`](./week15/) | 최종 MVP 배포 링크, `pytest` 일괄 통과 로그·캡처(`docs/pytest_result.log`, `docs/pytest_passed_126.png`), 통합·E2E 기록(`docs/INTEGRATION_TEST_LOG.md`), 교차 테스트 트리아지(`docs/CROSS_TEST_TRIAGE.md`), 최종 보안 체크리스트(`security_checklist.md`) |
 
 ---
 
@@ -35,7 +35,7 @@ pip install -r requirements.txt
 # 3. Streamlit 대시보드 실행
 streamlit run app.py
 
-# 4. 단위·통합 테스트 실행 (USE_MOCK=true 기준 101 passed, 1 skipped / 수집 102건)
+# 4. 단위·통합 테스트 실행 (USE_MOCK=true 기준 126 passed, 1 skipped / 수집 127건)
 pytest
 ```
 * **클라우드 배포 환경 설정**: Streamlit Community Cloud(`App settings → Secrets`)에 TOML 형식으로 `ANTHROPIC_API_KEY`와 `USE_MOCK = "false"`를 분리 등록하여, 코드와 저장소에 API 키를 포함하지 않고 실제 Claude API 연동 모드로 동작합니다.
@@ -61,6 +61,11 @@ pytest
 
 ## 2. 14주차 최종 상세 설계 문서 & 13주차 보안 감사·증빙
 
+- **15주차 최종 MVP 무결성 증빙 및 보안 감사**: [`week15/README.md`](./week15/README.md)
+  - 자동화 테스트 전체 통과: [`docs/pytest_result.log`](./docs/pytest_result.log) · [`docs/pytest_passed_126.png`](./docs/pytest_passed_126.png) (`126 passed, 1 skipped`)
+  - 통합·E2E 스모크 테스트 기록: [`docs/INTEGRATION_TEST_LOG.md`](./docs/INTEGRATION_TEST_LOG.md)
+  - 교차 테스트 12건 트리아지 및 조치 내역(T-01~T-09 전량 반영): [`docs/CROSS_TEST_TRIAGE.md`](./docs/CROSS_TEST_TRIAGE.md)
+  - 15주차 최종 보안 체크리스트 마킹본(8항목·점검자·일자 명기): [`security_checklist.md`](./security_checklist.md)
 * **14주차 최종 상세 설계 문서 (v2.0)**: [`docs/FINAL_DESIGN.md`](./docs/FINAL_DESIGN.md) (동기화 사본: [`week14/FINAL_DESIGN.md`](./week14/FINAL_DESIGN.md))
   * 1장 문제 정의서·V1→V2 변경 이력·스코프 락 / 2장 3계층 모듈 분해도·정보 은닉 표 / 3장 Must 전 함수 시그니처·Must 3 선설계·JSON 스키마 계약 / 4장 종합 시퀀스 플로우차트(`flowchart_final.png`)·`session_state` 키 표 / 5장 E2E·회귀·실패 방어 시나리오 및 `pytest` 102건 매핑표 / 부록(15주차 역할·Plan B·보안·12/03 대면 리뷰 반영)
 * **13주차 과정 기록 · 토큰 사용 리포트 · 한계 정리**: [`docs/WEEK13_PROCESS_REPORT.md`](./docs/WEEK13_PROCESS_REPORT.md) (`week13/` 동기화)
@@ -86,6 +91,14 @@ pytest
 * **교차 테스트 피드백 반영 리포트 (12주차)**: [`FEEDBACK_LOG.md`](./FEEDBACK_LOG.md)
 * **`st.session_state` 초기 설계 및 팀 표준 스키마**: [`docs/session_state_design.md`](./docs/session_state_design.md), [`docs/schema.md`](./docs/schema.md), [`data/slot_schema.json`](./data/slot_schema.json)
 * **테스트 및 검증 기록**: [`tests/`](./tests/), [`docs/pytest_result.log`](./docs/pytest_result.log), [`result_captures/`](./result_captures/)
+
+| 담당자 | 10~12주차 핵심 기여 | 13주차 실제 API 연동 · 보안 · 검증 기여 | 14주차 고도화 · 최종 설계 문서(v2.0) 기여 | 15주차 최종 MVP 완성 · 교차 테스트 · 검증 기여 |
+| :--- | :--- | :--- | :--- | :--- |
+| **강규민** | `pipeline.py` 통합, `backend.py` 파사드 골격, 피드백 3단계 분류·`session_state` 초안·`README.md` 통합 | Streamlit Cloud `Secrets` 설정·실제 Claude 전환, 배포 E2E·PII 미전송 검증(`live_pii_check.png`), `git log` 보안 검사 | 14주차 릴레이 총괄 및 C1·C2 PR 검수·머지, `FINAL_DESIGN.md` 1장·4장·부록 최종 병합, 루트 `week13/14/15/` 제출 폴더 및 `README.md` 정비 | 설문 12문항 간소화·`must_keep`·핵심 14문항 복수 선택·Must 3 리포트 UI 통합(PR #18), 시뮬레이션 보완·PR 검수·머지(PR #21), `demo_startup_a.csv`·최종 문서·릴리즈 총괄 |
+| **차세연** | `docs/schema.md`, 업로더·인코딩·오입력 방어, 파일 교체 리셋·필수 열 9종 표·CP949 경고 | 배포·로컬 실패 방어 실테스트(캡처 6건, `test_empty_rows.csv`), 타임아웃(5초/60초)·재시도 일원화(`max_retries=2`), `git log` 보안 검사 | `options` 스키마·프롬프트·`<<<USER_DATA>>>` system/user 분리·`billing_summary` 초압축·리포트 내부 코드 노출 방지 구현, `FINAL_DESIGN.md` 3장 현행화(C1) | 교차 테스트 트리아지 표 작성(PR #13), 리포트 프롬프트 개편·개조식 요약·`seat_trims` 인용(PR #19), `load_static_json` 테스트(PR #20), `CandidateSet`·`output_config` 실 API 검증(PR #22) |
+| **박지우** | `clean_billing_csv` 정제, 부서명 통일(`normalize_department`), 사이드바 필터·KPI·`help` 툴팁, `FEEDBACK_LOG.md` | `backend.py` 최종 리포트·PII 제거 프리뷰·토큰 usage 헬퍼(`test_backend_report.py`), `WEEK13_PROCESS_REPORT.md` 작성, `git log` 보안 검사 | `FINAL_DESIGN.md` 2장 모듈 분해도·5장 통합/회귀 테스트 및 `pytest` 102건 매핑표·`demo_birds_45.csv` 실측 검증 반영(C2) | 1억 이상 KPI 금액 축약+원금액 툴팁 방어(PR #16), 15주차 최종 보안 감사 및 E2E 통합 테스트 실행 기록(`INTEGRATION_TEST_LOG.md`) 검증 |
+| **김서연** | `llm_utils.py` Mock·검증, 차트·한글 컬럼명 표, Mock 챗봇 UI·상태 연동 | Mock 분기 순서 수정, 최종 리포트 카드·LLM 전송 미리보기 UI, 예외별 안내·재시도 UX, 토큰 실측·`git log` 보안 검사 | `@st.dialog` 팝업 객관식 설문·되돌리기 UI 구현 및 챗봇 테스트 24건 추가(`pytest 101건`), `main` PR 보호 설정, `flowchart_final.png`·`session_state` 키 표 작성(B2) | Altair 차트 정렬 수정(PR #12), 극단 이상치 차트 스케일 가드 및 회귀 테스트 구현(PR #15), 최종 발표자료 디자인 프레임워크 제작 |
+| **장형욱** | `quant_analysis.py`, 통합 테스트·배포 보안 감사(`security_checklist.md`) | Streamlit Community Cloud 배포 세팅, `git log` 보안 검사 및 13주차 보안 감사 체크리스트 9항목 갱신 | `slot_schema.json` Prompt Caching 적용, Must 3 `simulate_cost_optimization()` 카탈로그 가격·절감액 시뮬레이션 선설계 및 단위 테스트 초안 작성(B1) | 내부 질문 코드 후처리 제거(`remove_internal_codes`, PR #14·#17), Must 3 `simulate_cost_optimization` 3전략 시뮬레이션 엔진 구현(PR #21) |
 
 | 담당자 | 10~12주차 핵심 기여 | 13주차 실제 API 연동 · 보안 · 검증 기여 | 14주차 고도화 · 최종 설계 문서(v2.0) 기여 |
 | :--- | :--- | :--- | :--- |
